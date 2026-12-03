@@ -6,6 +6,7 @@ import {
   CheckCheck,
   Cloud,
   Copy,
+  Download,
   Languages,
   LogIn,
   LogOut,
@@ -527,11 +528,20 @@ export const SettingsNotificationsView: React.FC<
             <div>
               <div className="flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                 <Monitor className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                <span>Windows (.exe) — Electron</span>
+                <span>Windows (.exe)</span>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Génère <strong>LexiParcours-Setup.exe</strong> et une version portable via <code className="font-mono">electron-builder.json</code>. Utilisez la commande ci-dessous après export du projet ou lancez le workflow GitHub Actions inclus.
+                Exécutable Windows 64 bits généré dans{' '}
+                <code className="font-mono">Installer/LexiParcours-Windows.exe</code> : installe les raccourcis Bureau & Menu Démarrer et ouvre LexiParcours en fenêtre dédiée.
               </p>
+              <a
+                href="/api/installer/LexiParcours-Windows.exe"
+                download="LexiParcours-Windows.exe"
+                className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-700 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                <span>Télécharger LexiParcours-Windows.exe</span>
+              </a>
               <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                 <span className="truncate">npm run build:exe</span>
                 <button
@@ -555,11 +565,20 @@ export const SettingsNotificationsView: React.FC<
             <div>
               <div className="flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                 <Smartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Android (.apk) — Capacitor / PWABuilder</span>
+                <span>Android (.apk)</span>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Génère un fichier <strong>.apk</strong> via <code className="font-mono">capacitor.config.ts</code> ou via le workflow GitHub Actions. Vous pouvez aussi copier l’URL de l’app pour générer un APK en ligne sur <strong>pwabuilder.com</strong>.
+                Paquet Android signé (v1/v2/v3, Android 6 à 15+) généré dans{' '}
+                <code className="font-mono">Installer/LexiParcours-Android.apk</code> avec synchronisation Google, audio, micro et import de fichiers.
               </p>
+              <a
+                href="/api/installer/LexiParcours-Android.apk"
+                download="LexiParcours-Android.apk"
+                className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                <span>Télécharger LexiParcours-Android.apk</span>
+              </a>
               <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                 <span className="truncate">npm run build:apk</span>
                 <button

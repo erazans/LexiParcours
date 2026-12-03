@@ -89,6 +89,32 @@ async function startServer() {
     res.send(audioBuffer);
   });
 
+  // Direct download endpoint for generated Windows (.exe) and Android (.apk) installers
+  const INSTALLER_FILES: Record<string, {file: string; contentType: string}> = {
+    'LexiParcours-Windows.exe': {
+      file: path.resolve(__dirname, 'Installer', 'LexiParcours-Windows.exe'),
+      contentType: 'application/vnd.microsoft.portable-executable',
+    },
+    'LexiParcours-Android.apk': {
+      file: path.resolve(__dirname, 'Installer', 'LexiParcours-Android.apk'),
+      contentType: 'application/vnd.android.package-archive',
+    },
+  };
+
+  app.get('/api/installer/:filename', (req, res) => {
+    const entry = INSTALLER_FILES[req.params.filename];
+    if (!entry) {
+      res.status(404).json({error: 'Installateur introuvable.'});
+      return;
+    }
+    res.setHeader('Content-Type', entry.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${req.params.filename}"`,
+    );
+    res.sendFile(entry.file);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
