@@ -273,13 +273,14 @@ export function useAppStore() {
     [],
   );
 
-  const {cloudSync, signInWithGoogle, signOutGoogle, syncNow} = useCloudSync({
-    lists,
-    listGroups,
-    progress,
-    deletedListIds,
-    onApplyRemoteState: handleApplyRemoteState,
-  });
+  const {cloudSync, signInWithGoogle, signOutGoogle, syncNow, clearCloudError} =
+    useCloudSync({
+      lists,
+      listGroups,
+      progress,
+      deletedListIds,
+      onApplyRemoteState: handleApplyRemoteState,
+    });
 
   // Sync Tailwind v4 `.dark` class on <html>, browser theme-color meta, and dedicated theme key
   useEffect(() => {
@@ -288,7 +289,7 @@ export function useAppStore() {
     document.documentElement.classList.toggle('dark', isDark);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isDark ? '#020617' : '#059669');
+      metaTheme.setAttribute('content', isDark ? '#000000' : '#059669');
     }
     try {
       localStorage.setItem(THEME_KEY, progress.theme);
@@ -867,6 +868,7 @@ export function useAppStore() {
     signInWithGoogle,
     signOutGoogle,
     syncNow,
+    clearCloudError,
     setActiveListId,
     addVocabList,
     deleteVocabList,

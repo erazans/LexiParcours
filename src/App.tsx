@@ -12,6 +12,7 @@ import {
   Settings,
   Sun,
   Target,
+  X,
   Zap,
 } from 'lucide-react';
 import {ExerciseSession} from './components/ExerciseSession';
@@ -195,20 +196,28 @@ export default function App() {
 
   if (session) {
     return (
-      <div className="min-h-screen bg-[#F7F9FB] px-4 py-5 text-slate-900 sm:px-6 lg:px-8 dark:bg-slate-950 dark:text-slate-100">
-        <ExerciseSession
-          level={session.level}
-          exercises={session.exercises}
-          targetLang={session.targetLang}
-          soundEnabled={store.progress.soundEffectsEnabled}
-          speakOnTokenClick={store.progress.speakOnTokenClick}
-          readingDisplayMode={store.progress.readingDisplayMode}
-          onWordResult={(wordId, isCorrect) =>
-            store.applyExerciseWordResult(session.listId, wordId, isCorrect)
-          }
-          onComplete={(result) => store.completeLesson(result)}
-          onExit={() => setSession(null)}
+      <div className="min-h-screen bg-[#F7F9FB] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+        <div
+          aria-hidden="true"
+          className="sticky top-0 z-50 h-safe-top w-full bg-black lg:hidden"
         />
+        <div className="px-safe">
+          <div className="px-4 py-5 pb-safe sm:px-6 lg:px-8">
+            <ExerciseSession
+              level={session.level}
+              exercises={session.exercises}
+              targetLang={session.targetLang}
+              soundEnabled={store.progress.soundEffectsEnabled}
+              speakOnTokenClick={store.progress.speakOnTokenClick}
+              readingDisplayMode={store.progress.readingDisplayMode}
+              onWordResult={(wordId, isCorrect) =>
+                store.applyExerciseWordResult(session.listId, wordId, isCorrect)
+              }
+              onComplete={(result) => store.completeLesson(result)}
+              onExit={() => setSession(null)}
+            />
+          </div>
+        </div>
         <OfflineIndicator />
       </div>
     );
@@ -216,68 +225,76 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F7F9FB] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+      {/* Solid black safe-area bar for Android/iOS status bar & camera cutout */}
+      <div
+        aria-hidden="true"
+        className="sticky top-0 z-50 h-safe-top w-full bg-black lg:hidden"
+      />
       {/* Mobile / Android Compact Top Bar (54px) */}
-      <header className="sticky top-0 z-30 flex h-[54px] items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
-        <span className="font-display text-lg font-extrabold tracking-tight text-emerald-700 whitespace-nowrap shrink-0 dark:text-emerald-400">
-          LexiParcours
-        </span>
+      <header className="sticky top-safe z-30 border-b border-slate-200 bg-white/95 px-safe backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="flex h-[54px] items-center justify-between gap-3 px-4">
+          <span className="font-display text-lg font-extrabold tracking-tight text-emerald-700 whitespace-nowrap shrink-0 dark:text-emerald-400">
+            LexiParcours
+          </span>
 
-        <div className="flex items-center gap-3 font-mono text-xs font-semibold tabular-nums shrink-0">
-          <span className="inline-flex items-center gap-1 text-amber-600 whitespace-nowrap dark:text-amber-400">
-            <Flame className="h-4 w-4 fill-amber-500 text-amber-500 shrink-0" />
-            {store.progress.streakDays}j
-          </span>
-          <span className="inline-flex items-center gap-1 text-emerald-700 whitespace-nowrap dark:text-emerald-400">
-            <Zap className="h-4 w-4 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
-            {store.progress.xp} XP
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              if (store.cloudSync.user) {
-                setActiveTab('settings');
-              } else {
-                void store.signInWithGoogle();
+          <div className="flex items-center gap-3 font-mono text-xs font-semibold tabular-nums shrink-0">
+            <span className="inline-flex items-center gap-1 text-amber-600 whitespace-nowrap dark:text-amber-400">
+              <Flame className="h-4 w-4 fill-amber-500 text-amber-500 shrink-0" />
+              {store.progress.streakDays}j
+            </span>
+            <span className="inline-flex items-center gap-1 text-emerald-700 whitespace-nowrap dark:text-emerald-400">
+              <Zap className="h-4 w-4 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
+              {store.progress.xp} XP
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (store.cloudSync.user) {
+                  setActiveTab('settings');
+                } else {
+                  void store.signInWithGoogle();
+                }
+              }}
+              aria-label={
+                store.cloudSync.user
+                  ? 'Synchronisation cloud active'
+                  : 'Se connecter pour synchroniser Android et Windows'
               }
-            }}
-            aria-label={
-              store.cloudSync.user
-                ? 'Synchronisation cloud active'
-                : 'Se connecter pour synchroniser Android et Windows'
-            }
-            className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
-              store.cloudSync.user
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400'
-                : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-            }`}
-          >
-            {store.cloudSync.user ? (
-              <Cloud className="h-4 w-4" />
-            ) : (
-              <CloudOff className="h-4 w-4" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={
-              store.progress.theme === 'dark'
-                ? 'Passer en mode clair'
-                : 'Passer en mode sombre'
-            }
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300"
-          >
-            {store.progress.theme === 'dark' ? (
-              <Sun className="h-4 w-4" />
-            ) : (
-              <Moon className="h-4 w-4" />
-            )}
-          </button>
+              className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+                store.cloudSync.user
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {store.cloudSync.user ? (
+                <Cloud className="h-4 w-4" />
+              ) : (
+                <CloudOff className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={
+                store.progress.theme === 'dark'
+                  ? 'Passer en mode clair'
+                  : 'Passer en mode sombre'
+              }
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300"
+            >
+              {store.progress.theme === 'dark' ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Responsive Shell */}
-      <div className="mx-auto flex max-w-[1400px] items-start gap-6 px-4 pt-5 pb-24 sm:px-6 lg:px-8 lg:py-8">
+      <div className="px-safe">
+        <div className="mx-auto flex max-w-[1400px] items-start gap-6 px-4 pt-5 pb-24 sm:px-6 lg:px-8 lg:py-8">
         {/* Left Navigation Sidebar (Desktop / Windows) */}
         <aside className="sticky top-8 hidden w-60 shrink-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 lg:flex dark:border-slate-800 dark:bg-slate-900">
           <div>
@@ -352,11 +369,16 @@ export default function App() {
             ) : (
               <button
                 type="button"
+                disabled={store.cloudSync.signingIn}
                 onClick={() => void store.signInWithGoogle()}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
               >
                 <Cloud className="h-4 w-4 shrink-0" />
-                <span>Sync Google (PC/Mobile)</span>
+                <span>
+                  {store.cloudSync.signingIn
+                    ? 'Connexion Google…'
+                    : 'Sync Google (PC/Mobile)'}
+                </span>
               </button>
             )}
             <button
@@ -382,6 +404,19 @@ export default function App() {
 
         {/* Central Content Area */}
         <main className="min-w-0 flex-1">
+          {store.cloudSync.errorMessage && activeTab !== 'settings' && (
+            <div className="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
+              <span>{store.cloudSync.errorMessage}</span>
+              <button
+                type="button"
+                onClick={store.clearCloudError}
+                aria-label="Fermer le message d’erreur"
+                className="shrink-0 rounded-lg p-1 text-rose-600 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-900/50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
           {activeTab === 'learn' && (
             <LearningPath
               allDecks={store.allDecks}
@@ -574,11 +609,12 @@ export default function App() {
           </div>
         </aside>
       </div>
+      </div>
 
       {/* Mobile / Android Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Navigation mobile"
-        className="fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe px-safe lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
         <div className="grid h-16 grid-cols-6 items-center">
           {navItems.map((item) => {

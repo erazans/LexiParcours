@@ -6,8 +6,6 @@
 #endif
 
 #define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <winhttp.h>
@@ -27,14 +25,20 @@
 #define ICON_RESOURCE_ID 1
 #define BUNDLE_RESOURCE_ID 101
 #define WV2LOADER_RESOURCE_ID 102
-#define PREFERRED_PORT 45123
 
 static const wchar_t *WINDOW_CLASS_NAME = L"LexiParcoursNativeWindowClass_v1";
 static const wchar_t *WINDOW_TITLE =
     L"LexiParcours \u2014 Japonais, Kana, Kanji & Vocabulaire";
 
+// Authorized HTTPS Firebase Hosting domain for LexiParcours.
+// Intercepted locally inside WebView2 from the embedded bundle (zero localhost
+// port conflicts and 100% authorized for Firebase Google Sign-In popups).
+static const wchar_t *APP_ORIGIN = L"https://supple-cascade-4pz3c.web.app";
+static const wchar_t *APP_URL = L"https://supple-cascade-4pz3c.web.app/";
+static const wchar_t *APP_FILTER = L"https://supple-cascade-4pz3c.web.app/*";
+
 // ============================================================================
-// Embedded Bundle & Built-in Localhost HTTP Server + WinHTTP TTS Proxy
+// Embedded Bundle Loader & WinHTTP TTS Proxy
 // ============================================================================
 
 struct BundleEntry {
@@ -49,8 +53,6 @@ struct BundleEntry {
 
 static BundleEntry *g_entries = nullptr;
 static uint32_t g_entry_count = 0;
-static volatile LONG g_server_running = 1;
-static SOCKET g_listen_sock = INVALID_SOCKET;
 
 static uint16_t read_u16_le(const uint8_t *p) {
   return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
@@ -129,16 +131,28 @@ static const BundleEntry *find_bundle_entry(const char *req_path,
   return nullptr;
 }
 
-static void send_all(SOCKET s, const void *buf, size_t len) {
-  const char *p = static_cast<const char *>(buf);
-  size_t sent = 0;
-  while (sent < len) {
-    int chunk =
-        static_cast<int>((len - sent) > 65536 ? 65536 : (len - sent));
-    int n = send(s, p + sent, chunk, 0);
-    if (n <= 0) break;
-    sent += static_cast<size_t>(n);
+static IStream *create_memory_stream(const void *data, size_t len) {
+  HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len > 0 ? len : 1);
+  if (!hMem) return nullptr;
+  if (len > 0 && data) {
+    void *ptr = GlobalLock(hMem);
+    if (!ptr) {
+      GlobalFree(hMem);
+      return nullptr;
+    }
+    memcpy(ptr, data, len);
+    GlobalUnlock(hMem);
   }
+  IStream *stream = nullptr;
+  if (FAILED(CreateStreamOnHGlobal(hMem, TRUE, &stream))) {
+    GlobalFree(hMem);
+    return nullptr;
+  }
+  if (len == 0) {
+    ULARGE_INTEGER zero = {};
+    stream->SetSize(zero);
+  }
+  return stream;
 }
 
 static int hex_val(char c) {
@@ -206,17 +220,15 @@ static void percent_encode_utf8(const char *src, char *dst, size_t dst_cap) {
   dst[di] = '\0';
 }
 
-static void handle_tts_request(SOCKET client, const char *query) {
+static uint8_t *fetch_tts_audio(const char *query, size_t *out_len) {
+  *out_len = 0;
   char text_utf8[512] = {0};
   char lang_raw[32] = "ja";
 
   if (!query ||
       !extract_query_param(query, "text", text_utf8, sizeof(text_utf8)) ||
       text_utf8[0] == '\0') {
-    const char *resp =
-        "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    send_all(client, resp, strlen(resp));
-    return;
+    return nullptr;
   }
   extract_query_param(query, "lang", lang_raw, sizeof(lang_raw));
 
@@ -295,192 +307,11 @@ static void handle_tts_request(SOCKET client, const char *query) {
   }
 
   if (audio && audio_len > 200) {
-    char hdr[256];
-    int hlen = snprintf(
-        hdr, sizeof(hdr),
-        "HTTP/1.1 200 OK\r\n"
-        "Content-Type: audio/mpeg\r\n"
-        "Cache-Control: public, max-age=86400\r\n"
-        "Content-Length: %zu\r\n"
-        "Connection: close\r\n\r\n",
-        audio_len);
-    send_all(client, hdr, static_cast<size_t>(hlen));
-    send_all(client, audio, audio_len);
-  } else {
-    const char *resp =
-        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    send_all(client, resp, strlen(resp));
+    *out_len = audio_len;
+    return audio;
   }
-
   free(audio);
-}
-
-static DWORD WINAPI handle_client_thread(LPVOID param) {
-  SOCKET client = static_cast<SOCKET>(reinterpret_cast<uintptr_t>(param));
-
-  DWORD timeout_ms = 5000;
-  setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
-             reinterpret_cast<const char *>(&timeout_ms), sizeof(timeout_ms));
-
-  char req_buf[4096];
-  int recvd = recv(client, req_buf, sizeof(req_buf) - 1, 0);
-  if (recvd <= 0) {
-    closesocket(client);
-    return 0;
-  }
-  req_buf[recvd] = '\0';
-
-  char method[16] = {0};
-  char raw_target[2048] = {0};
-  if (sscanf(req_buf, "%15s %2047s", method, raw_target) < 2) {
-    closesocket(client);
-    return 0;
-  }
-
-  char *query = strchr(raw_target, '?');
-  if (query) {
-    *query = '\0';
-    query++;
-  }
-
-  if (strcmp(raw_target, "/api/tts") == 0) {
-    handle_tts_request(client, query);
-    shutdown(client, SD_SEND);
-    closesocket(client);
-    return 0;
-  }
-
-  char clean_path[1024] = {0};
-  url_decode_param(raw_target, strlen(raw_target), clean_path,
-                   sizeof(clean_path));
-
-  const BundleEntry *entry = nullptr;
-  if (strcmp(clean_path, "/") == 0 || clean_path[0] == '\0') {
-    entry = find_bundle_entry("/index.html", 11);
-  } else {
-    entry = find_bundle_entry(clean_path, strlen(clean_path));
-    if (!entry && strchr(clean_path, '.') == nullptr) {
-      entry = find_bundle_entry("/index.html", 11);
-    }
-  }
-
-  if (!entry) {
-    const char *not_found =
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    send_all(client, not_found, strlen(not_found));
-    shutdown(client, SD_SEND);
-    closesocket(client);
-    return 0;
-  }
-
-  char mime_buf[128] = {0};
-  size_t mlen = entry->mime_len < sizeof(mime_buf) - 1 ? entry->mime_len
-                                                       : sizeof(mime_buf) - 1;
-  memcpy(mime_buf, entry->mime, mlen);
-
-  const char *cache_hdr =
-      (strcmp(mime_buf, "text/html; charset=utf-8") == 0)
-          ? "no-cache"
-          : "public, max-age=31536000";
-
-  char hdr[512];
-  int hlen;
-  if (entry->is_gzip) {
-    hlen = snprintf(hdr, sizeof(hdr),
-                    "HTTP/1.1 200 OK\r\n"
-                    "Content-Type: %s\r\n"
-                    "Content-Encoding: gzip\r\n"
-                    "Cache-Control: %s\r\n"
-                    "Content-Length: %u\r\n"
-                    "Connection: close\r\n\r\n",
-                    mime_buf, cache_hdr, entry->data_len);
-  } else {
-    hlen = snprintf(hdr, sizeof(hdr),
-                    "HTTP/1.1 200 OK\r\n"
-                    "Content-Type: %s\r\n"
-                    "Cache-Control: %s\r\n"
-                    "Content-Length: %u\r\n"
-                    "Connection: close\r\n\r\n",
-                    mime_buf, cache_hdr, entry->data_len);
-  }
-
-  send_all(client, hdr, static_cast<size_t>(hlen));
-  if (strcmp(method, "HEAD") != 0) {
-    send_all(client, entry->data, entry->data_len);
-  }
-
-  shutdown(client, SD_SEND);
-  char drain[256];
-  while (recv(client, drain, sizeof(drain), 0) > 0) {
-  }
-  closesocket(client);
-  return 0;
-}
-
-static DWORD WINAPI server_accept_thread(LPVOID) {
-  while (InterlockedCompareExchange(&g_server_running, 1, 1)) {
-    SOCKET client = accept(g_listen_sock, nullptr, nullptr);
-    if (client == INVALID_SOCKET) {
-      if (!InterlockedCompareExchange(&g_server_running, 1, 1)) break;
-      Sleep(10);
-      continue;
-    }
-    HANDLE hThread = CreateThread(
-        nullptr, 0, handle_client_thread,
-        reinterpret_cast<LPVOID>(static_cast<uintptr_t>(client)), 0, nullptr);
-    if (hThread) {
-      CloseHandle(hThread);
-    } else {
-      closesocket(client);
-    }
-  }
-  return 0;
-}
-
-static uint16_t start_local_http_server() {
-  WSADATA wsa;
-  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
-
-  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (s == INVALID_SOCKET) return 0;
-
-  int opt = 1;
-  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&opt),
-             sizeof(opt));
-
-  struct sockaddr_in addr;
-  ZeroMemory(&addr, sizeof(addr));
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  addr.sin_port = htons(PREFERRED_PORT);
-
-  if (bind(s, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
-    addr.sin_port = 0;
-    if (bind(s, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) !=
-        0) {
-      closesocket(s);
-      return 0;
-    }
-  }
-
-  if (listen(s, SOMAXCONN) != 0) {
-    closesocket(s);
-    return 0;
-  }
-
-  int addr_len = sizeof(addr);
-  if (getsockname(s, reinterpret_cast<struct sockaddr *>(&addr), &addr_len) !=
-      0) {
-    closesocket(s);
-    return 0;
-  }
-
-  g_listen_sock = s;
-  HANDLE hAccept =
-      CreateThread(nullptr, 0, server_accept_thread, nullptr, 0, nullptr);
-  if (hAccept) CloseHandle(hAccept);
-
-  return ntohs(addr.sin_port);
+  return nullptr;
 }
 
 // ============================================================================
@@ -521,7 +352,6 @@ static void get_exe_dir(wchar_t *dir_out, size_t dir_cap) {
 
 static BOOL resolve_webview2_loader(const wchar_t *app_data_dir,
                                     wchar_t *dll_path_out, size_t cap) {
-  // 1. Prefer WebView2Loader.dll installed alongside LexiParcours.exe by NSIS
   wchar_t exe_dir[MAX_PATH] = {0};
   get_exe_dir(exe_dir, MAX_PATH);
   if (exe_dir[0] != L'\0') {
@@ -531,7 +361,6 @@ static BOOL resolve_webview2_loader(const wchar_t *app_data_dir,
     }
   }
 
-  // 2. Fallback: extract embedded WebView2Loader.dll into %LOCALAPPDATA%\LexiParcours
   HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(WV2LOADER_RESOURCE_ID),
                              RT_RCDATA);
   if (!hRes) return FALSE;
@@ -563,19 +392,184 @@ static BOOL resolve_webview2_loader(const wchar_t *app_data_dir,
 }
 
 // ============================================================================
-// Native Dedicated Win32 Window + Embedded WebView2 COM Handlers (No WRL)
+// Native Dedicated Win32 Window + Embedded WebView2 COM Handlers
 // ============================================================================
 
 static HWND g_hwnd = nullptr;
+static ICoreWebView2Environment *g_wv_env = nullptr;
 static ICoreWebView2Controller *g_wv_controller = nullptr;
 static ICoreWebView2 *g_webview = nullptr;
-static wchar_t g_app_url[128] = {0};
 
 typedef HRESULT(STDAPICALLTYPE *PFN_CreateCoreWebView2EnvironmentWithOptions)(
     PCWSTR browserExecutableFolder, PCWSTR userDataFolder,
     ICoreWebView2EnvironmentOptions *environmentOptions,
     ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler
         *environmentCreatedHandler);
+
+class WebResourceRequestedHandler final
+    : public ICoreWebView2WebResourceRequestedEventHandler {
+  ULONG ref_count_ = 1;
+
+ public:
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, IID_IUnknown) ||
+        IsEqualIID(riid, IID_ICoreWebView2WebResourceRequestedEventHandler)) {
+      *ppv = static_cast<ICoreWebView2WebResourceRequestedEventHandler *>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override {
+    return InterlockedIncrement(&ref_count_);
+  }
+  ULONG STDMETHODCALLTYPE Release() override {
+    ULONG c = InterlockedDecrement(&ref_count_);
+    if (c == 0) delete this;
+    return c;
+  }
+  HRESULT STDMETHODCALLTYPE
+  Invoke(ICoreWebView2 *,
+         ICoreWebView2WebResourceRequestedEventArgs *args) override {
+    if (!g_wv_env || !args) return S_OK;
+
+    ICoreWebView2WebResourceRequest *req = nullptr;
+    if (FAILED(args->get_Request(&req)) || !req) return S_OK;
+
+    LPWSTR uri_w = nullptr;
+    if (FAILED(req->get_Uri(&uri_w)) || !uri_w) {
+      req->Release();
+      return S_OK;
+    }
+
+    size_t origin_len = wcslen(APP_ORIGIN);
+    if (wcsncmp(uri_w, APP_ORIGIN, origin_len) != 0) {
+      CoTaskMemFree(uri_w);
+      req->Release();
+      return S_OK;
+    }
+
+    char uri_utf8[2048] = {0};
+    WideCharToMultiByte(CP_UTF8, 0, uri_w + origin_len, -1, uri_utf8,
+                        sizeof(uri_utf8), nullptr, nullptr);
+    CoTaskMemFree(uri_w);
+    req->Release();
+
+    char *hash = strchr(uri_utf8, '#');
+    if (hash) *hash = '\0';
+
+    char *query = strchr(uri_utf8, '?');
+    if (query) {
+      *query = '\0';
+      query++;
+    }
+
+    // Never intercept Firebase reserved /__/ paths (e.g. /__/auth/handler)
+    if (strncmp(uri_utf8, "/__/", 4) == 0) {
+      return S_OK;
+    }
+
+    // Handle /api/tts natively via WinHTTP
+    if (strcmp(uri_utf8, "/api/tts") == 0) {
+      size_t audio_len = 0;
+      uint8_t *audio = fetch_tts_audio(query, &audio_len);
+      ICoreWebView2WebResourceResponse *resp = nullptr;
+      if (audio && audio_len > 0) {
+        IStream *stream = create_memory_stream(audio, audio_len);
+        free(audio);
+        if (stream) {
+          g_wv_env->CreateWebResourceResponse(
+              stream, 200, L"OK",
+              L"Content-Type: audio/mpeg\r\nCache-Control: public, max-age=86400",
+              &resp);
+          stream->Release();
+        }
+      } else {
+        IStream *empty = create_memory_stream(nullptr, 0);
+        if (empty) {
+          g_wv_env->CreateWebResourceResponse(empty, 503, L"Service Unavailable",
+                                              L"Content-Type: text/plain", &resp);
+          empty->Release();
+        }
+      }
+      if (resp) {
+        args->put_Response(resp);
+        resp->Release();
+      }
+      return S_OK;
+    }
+
+    char clean_path[1024] = {0};
+    url_decode_param(uri_utf8, strlen(uri_utf8), clean_path, sizeof(clean_path));
+
+    const BundleEntry *entry = nullptr;
+    if (clean_path[0] == '\0' || strcmp(clean_path, "/") == 0) {
+      entry = find_bundle_entry("/index.html", 11);
+    } else {
+      entry = find_bundle_entry(clean_path, strlen(clean_path));
+      if (!entry && strchr(clean_path, '.') == nullptr) {
+        entry = find_bundle_entry("/index.html", 11);
+      }
+    }
+
+    if (!entry) {
+      IStream *empty = create_memory_stream(nullptr, 0);
+      if (empty) {
+        ICoreWebView2WebResourceResponse *resp = nullptr;
+        if (SUCCEEDED(g_wv_env->CreateWebResourceResponse(
+                empty, 404, L"Not Found", L"Content-Type: text/plain", &resp)) &&
+            resp) {
+          args->put_Response(resp);
+          resp->Release();
+        }
+        empty->Release();
+      }
+      return S_OK;
+    }
+
+    char mime_buf[128] = {0};
+    size_t mlen = entry->mime_len < sizeof(mime_buf) - 1 ? entry->mime_len
+                                                         : sizeof(mime_buf) - 1;
+    memcpy(mime_buf, entry->mime, mlen);
+
+    const char *cache_hdr =
+        (strcmp(mime_buf, "text/html; charset=utf-8") == 0)
+            ? "no-cache"
+            : "public, max-age=31536000";
+
+    char headers_a[512] = {0};
+    if (entry->is_gzip) {
+      snprintf(headers_a, sizeof(headers_a),
+               "Content-Type: %s\r\n"
+               "Content-Encoding: gzip\r\n"
+               "Cache-Control: %s",
+               mime_buf, cache_hdr);
+    } else {
+      snprintf(headers_a, sizeof(headers_a),
+               "Content-Type: %s\r\n"
+               "Cache-Control: %s",
+               mime_buf, cache_hdr);
+    }
+
+    wchar_t headers_w[512] = {0};
+    MultiByteToWideChar(CP_UTF8, 0, headers_a, -1, headers_w, 512);
+
+    IStream *stream = create_memory_stream(entry->data, entry->data_len);
+    if (stream) {
+      ICoreWebView2WebResourceResponse *resp = nullptr;
+      if (SUCCEEDED(g_wv_env->CreateWebResourceResponse(
+              stream, 200, L"OK", headers_w, &resp)) &&
+          resp) {
+        args->put_Response(resp);
+        resp->Release();
+      }
+      stream->Release();
+    }
+    return S_OK;
+  }
+};
 
 class PermissionHandler final
     : public ICoreWebView2PermissionRequestedEventHandler {
@@ -673,6 +667,15 @@ class ControllerCompletedHandler final
         settings->Release();
       }
 
+      // Intercept https://supple-cascade-4pz3c.web.app/* and serve embedded bundle
+      g_webview->AddWebResourceRequestedFilter(
+          APP_FILTER, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+      EventRegistrationToken res_token = {};
+      WebResourceRequestedHandler *res_handler =
+          new WebResourceRequestedHandler();
+      g_webview->add_WebResourceRequested(res_handler, &res_token);
+      res_handler->Release();
+
       EventRegistrationToken perm_token = {};
       PermissionHandler *perm_handler = new PermissionHandler();
       g_webview->add_PermissionRequested(perm_handler, &perm_token);
@@ -684,7 +687,7 @@ class ControllerCompletedHandler final
       g_wv_controller->put_IsVisible(TRUE);
       g_wv_controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 
-      g_webview->Navigate(g_app_url);
+      g_webview->Navigate(APP_URL);
     }
 
     return S_OK;
@@ -735,6 +738,9 @@ class EnvironmentCompletedHandler final
       PostQuitMessage(1);
       return result;
     }
+
+    g_wv_env = env;
+    g_wv_env->AddRef();
 
     ControllerCompletedHandler *handler = new ControllerCompletedHandler();
     env->CreateCoreWebView2Controller(g_hwnd, handler);
@@ -793,6 +799,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam,
         g_webview->Release();
         g_webview = nullptr;
       }
+      if (g_wv_env) {
+        g_wv_env->Release();
+        g_wv_env = nullptr;
+      }
       PostQuitMessage(0);
       return 0;
 
@@ -808,7 +818,6 @@ static void enable_high_dpi() {
     PFN_SetDpiCtx pfn = reinterpret_cast<PFN_SetDpiCtx>(
         GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
     if (pfn) {
-      // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
       pfn(reinterpret_cast<HANDLE>(-4));
       return;
     }
@@ -819,10 +828,8 @@ static void enable_high_dpi() {
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   enable_high_dpi();
 
-  // Give this app its own Windows Taskbar identity (completely separate from Edge)
   SetCurrentProcessExplicitAppUserModelID(L"LexiParcours.Desktop.App");
 
-  // Single-instance check: focus existing native window if already open
   HANDLE hMutex =
       CreateMutexW(nullptr, TRUE, L"Local\\LexiParcoursNativeDesktop_v2");
   if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -849,18 +856,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     return 1;
   }
 
-  uint16_t port = start_local_http_server();
-  if (port == 0) {
-    MessageBoxW(nullptr,
-                L"Impossible de demarrer le serveur local LexiParcours.",
-                L"LexiParcours", MB_OK | MB_ICONERROR);
-    CoUninitialize();
-    if (hMutex) CloseHandle(hMutex);
-    return 1;
-  }
-  swprintf(g_app_url, 128, L"http://localhost:%u/", port);
-
-  // Register dedicated native Win32 application window class
   HICON app_icon = LoadIconW(hInstance, MAKEINTRESOURCEW(ICON_RESOURCE_ID));
   WNDCLASSEXW wc = {};
   wc.cbSize = sizeof(wc);
@@ -896,7 +891,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     return 1;
   }
 
-  // Enable dark native titlebar on Windows 10/11 to match dark mode default
+  // Enable dark native titlebar on Windows 10/11
   HMODULE hDwmapi = LoadLibraryW(L"dwmapi.dll");
   if (hDwmapi) {
     typedef HRESULT(WINAPI * PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID,
@@ -916,7 +911,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   ShowWindow(g_hwnd, nCmdShow ? nCmdShow : SW_SHOWNORMAL);
   UpdateWindow(g_hwnd);
 
-  // Resolve & load WebView2Loader.dll (installed dir first, fallback to embedded resource)
   wchar_t loader_dll[MAX_PATH] = {0};
   HMODULE hLoader = nullptr;
   if (resolve_webview2_loader(app_data_dir, loader_dll, MAX_PATH)) {
@@ -972,12 +966,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     DispatchMessageW(&msg);
   }
 
-  InterlockedExchange(&g_server_running, 0);
-  if (g_listen_sock != INVALID_SOCKET) {
-    closesocket(g_listen_sock);
-    g_listen_sock = INVALID_SOCKET;
-  }
-  WSACleanup();
   if (hLoader) FreeLibrary(hLoader);
   CoUninitialize();
   if (hMutex) CloseHandle(hMutex);

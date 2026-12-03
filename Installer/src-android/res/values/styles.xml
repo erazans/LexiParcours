@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="status_bar_dark">#020617</color>
-    <color name="nav_bar_dark">#020617</color>
-    <color name="window_bg_dark">#020617</color>
+    <color name="status_bar_black">#000000</color>
+    <color name="nav_bar_black">#000000</color>
+    <color name="window_bg_black">#000000</color>
 
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">@color/status_bar_dark</item>
-        <item name="android:navigationBarColor">@color/nav_bar_dark</item>
-        <item name="android:windowBackground">@color/window_bg_dark</item>
+        <item name="android:statusBarColor">@color/status_bar_black</item>
+        <item name="android:navigationBarColor">@color/nav_bar_black</item>
+        <item name="android:windowBackground">@color/window_bg_black</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

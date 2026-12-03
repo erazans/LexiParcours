@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -59,6 +60,7 @@ export interface CloudSyncUser {
 export interface CloudSyncState {
   user: CloudSyncUser | null;
   authReady: boolean;
+  signingIn: boolean;
   status: CloudSyncStatus;
   lastSyncedAt: number | null;
   errorMessage: string | null;
@@ -128,6 +130,7 @@ export function useCloudSync({
 }: UseCloudSyncParams) {
   const [user, setUser] = useState<CloudSyncUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [status, setStatus] = useState<CloudSyncStatus>('signed-out');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -788,11 +791,25 @@ export function useCloudSync({
     };
   }, [user, lists, listGroups, progress, deletedListIds, pushChangesToCloud]);
 
-  const signInWithGoogle = useCallback(async () => {
+  // Complete any pending redirect auth result if present
+  useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      console.error('Google Sign-In redirect result error:', err);
+    });
+  }, []);
+
+  const clearCloudError = useCallback(() => {
     setErrorMessage(null);
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (signingIn) return;
+    setErrorMessage(null);
+    setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
+      console.error('Google Sign-In error:', err);
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as {code?: unknown}).code)
@@ -805,15 +822,45 @@ export function useCloudSync({
       }
       if (code === 'auth/popup-blocked') {
         setErrorMessage(
-          'La fenêtre de connexion Google a été bloquée par le navigateur. Autorisez les pop-ups puis réessayez.',
+          'La fenêtre de connexion Google a été bloquée. Autorisez les pop-ups puis réessayez.',
+        );
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'actuel';
+        setErrorMessage(
+          `Domaine « ${host} » non autorisé par Firebase Auth (${code}). Si vous utilisez une ancienne version de l’application installée (.exe/.apk), regénérez et réinstallez-la pour utiliser le domaine autorisé.`,
+        );
+        return;
+      }
+      if (code === 'auth/operation-not-allowed') {
+        setErrorMessage(
+          'La connexion Google n’est pas activée dans la console Firebase Authentication.',
+        );
+        return;
+      }
+      if (code === 'auth/network-request-failed') {
+        setErrorMessage(
+          'Impossible de joindre Google : vérifiez votre connexion internet ou votre pare-feu.',
+        );
+        return;
+      }
+      if (code === 'auth/web-storage-unsupported') {
+        setErrorMessage(
+          'Le stockage navigateur / cookies tiers est bloqué. Autorisez les cookies pour activer la connexion Google.',
         );
         return;
       }
       setErrorMessage(
-        'Connexion Google impossible pour le moment. Vérifiez votre connexion internet.',
+        code
+          ? `Connexion Google impossible (${code}). Réessayez ou vérifiez les pop-ups et votre connexion.`
+          : 'Connexion Google impossible pour le moment. Vérifiez votre connexion internet.',
       );
+    } finally {
+      setSigningIn(false);
     }
-  }, []);
+  }, [signingIn]);
 
   const signOutGoogle = useCallback(async () => {
     setErrorMessage(null);
@@ -835,6 +882,7 @@ export function useCloudSync({
     cloudSync: {
       user,
       authReady,
+      signingIn,
       status,
       lastSyncedAt,
       errorMessage,
@@ -842,5 +890,6 @@ export function useCloudSync({
     signInWithGoogle,
     signOutGoogle,
     syncNow,
+    clearCloudError,
   };
 }

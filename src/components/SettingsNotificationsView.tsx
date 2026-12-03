@@ -205,11 +205,16 @@ export const SettingsNotificationsView: React.FC<
           {!cloudSync.user ? (
             <button
               type="button"
+              disabled={cloudSync.signingIn}
               onClick={() => void onSignInWithGoogle()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <LogIn className="h-4 w-4 shrink-0" />
-              <span>Se connecter avec Google</span>
+              <span>
+                {cloudSync.signingIn
+                  ? 'Connexion en cours…'
+                  : 'Se connecter avec Google'}
+              </span>
             </button>
           ) : (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
