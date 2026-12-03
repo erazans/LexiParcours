@@ -26,7 +26,7 @@
         "arch": ["x64"]
       }
     ],
-    "artifactName": "${productName}-${version}-${target}.${ext}"
+   "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
   },
   "nsis": {
     "oneClick": false,
