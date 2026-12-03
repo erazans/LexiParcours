@@ -3,9 +3,6 @@ name: Build Windows (.exe) & Android (.apk) Installers
 on:
   workflow_dispatch:
   push:
-    # Décommentez les 2 lignes suivantes pour lancer aussi sur chaque push sur main :
-    # branches:
-    #   - main
     tags:
       - 'v*'
 
@@ -15,10 +12,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -35,7 +32,7 @@ jobs:
         run: npx electron-builder --config electron-builder.json --win
 
       - name: Upload Windows .exe artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: LexiParcours-Windows-EXE
           path: release/*.exe
@@ -45,15 +42,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
       - name: Setup Java 21 (Android Gradle)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
@@ -75,7 +72,7 @@ jobs:
         run: ./gradlew assembleDebug
 
       - name: Upload Android .apk artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: LexiParcours-Android-APK
           path: android/app/build/outputs/apk/debug/*.apk
