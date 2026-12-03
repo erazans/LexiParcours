@@ -1,0 +1,10 @@
+{
+  "name": "LexiParcours",
+  "description": "Application Android et Windows d'apprentissage du vocabulaire par niveaux, exercices interactifs complets, cartes mémo espacées et rappels.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,366 @@
+// Reliable 3-tier Japanese & multilingual audio engine + Web Speech STT + Web Audio UI feedback
+import {japaneseToPronounceableRomaji} from './japaneseScript';
+
+let audioCtx: AudioContext | null = null;
+let activeAudioEl: HTMLAudioElement | null = null;
+let activeUtteranceRef: SpeechSynthesisUtterance | null = null;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+const audioBlobCache = new Map<string, string>();
+let speakSequenceId = 0;
+
+function initVoices(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const load = () => {
+    const list = window.speechSynthesis.getVoices();
+    if (list.length > 0) {
+      cachedVoices = list;
+    }
+  };
+  load();
+  if ('onvoiceschanged' in window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = load;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  initVoices();
+}
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as {webkitAudioContext?: typeof AudioContext})
+      .webkitAudioContext;
+  if (!Ctx) return null;
+  if (!audioCtx) {
+    audioCtx = new Ctx();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+export function playFeedbackSound(
+  kind: 'correct' | 'wrong' | 'complete' | 'tap',
+  enabled: boolean,
+): void {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+
+  const tone = (
+    freq: number,
+    startOffset: number,
+    duration: number,
+    volume: number,
+    type: OscillatorType = 'sine',
+  ) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now + startOffset);
+    gain.gain.setValueAtTime(0.001, now + startOffset);
+    gain.gain.exponentialRampToValueAtTime(volume, now + startOffset + 0.015);
+    gain.gain.exponentialRampToValueAtTime(
+      0.0001,
+      now + startOffset + duration,
+    );
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + startOffset);
+    osc.stop(now + startOffset + duration + 0.02);
+  };
+
+  if (kind === 'correct') {
+    tone(523.25, 0, 0.14, 0.12, 'triangle'); // C5
+    tone(659.25, 0.08, 0.2, 0.12, 'triangle'); // E5
+  } else if (kind === 'wrong') {
+    tone(260, 0, 0.14, 0.1, 'sine');
+    tone(210, 0.1, 0.18, 0.1, 'sine');
+  } else if (kind === 'complete') {
+    tone(523.25, 0, 0.14, 0.12, 'triangle');
+    tone(659.25, 0.09, 0.14, 0.12, 'triangle');
+    tone(783.99, 0.18, 0.16, 0.12, 'triangle');
+    tone(1046.5, 0.28, 0.34, 0.13, 'triangle');
+  } else if (kind === 'tap') {
+    tone(440, 0, 0.05, 0.04, 'sine');
+  }
+}
+
+export function isSpeechSynthesisSupported(): boolean {
+  return typeof window !== 'undefined' && 'speechSynthesis' in window;
+}
+
+export function stopSpeaking(): void {
+  speakSequenceId += 1;
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.pause();
+      activeAudioEl.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+    activeAudioEl = null;
+  }
+  if (isSpeechSynthesisSupported()) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  }
+  activeUtteranceRef = null;
+}
+
+function findMatchingVoice(lang: string): SpeechSynthesisVoice | null {
+  if (!isSpeechSynthesisSupported()) return null;
+  const voices =
+    cachedVoices.length > 0
+      ? cachedVoices
+      : window.speechSynthesis.getVoices();
+  if (voices.length > 0) cachedVoices = voices;
+
+  const targetLower = lang.toLowerCase();
+  const prefix = targetLower.split('-')[0];
+
+  // Prefer native/online high-quality voices matching exact BCP-47 tag
+  const exact = voices.filter((v) => v.lang.toLowerCase() === targetLower);
+  if (exact.length > 0) {
+    const preferred =
+      exact.find((v) => /google|nanami|haruka|kyoko|ayumi|o-ren/i.test(v.name)) ??
+      exact[0];
+    return preferred;
+  }
+
+  const byPrefix = voices.find((v) =>
+    v.lang.toLowerCase().startsWith(prefix),
+  );
+  return byPrefix ?? null;
+}
+
+function speakWithBrowserSynthesis(
+  text: string,
+  lang: string,
+  rate: number,
+  seqId: number,
+  options?: {
+    onStart?: () => void;
+    onEnd?: () => void;
+    onError?: () => void;
+  },
+): boolean {
+  if (!isSpeechSynthesisSupported()) {
+    options?.onError?.();
+    return false;
+  }
+
+  const matchingVoice = findMatchingVoice(lang);
+  const isJa = lang.toLowerCase().startsWith('ja');
+
+  // If no Japanese voice is installed on the OS (very common on French Windows),
+  // convert to pronounceable romaji so the default voice actually speaks it instead of staying silent!
+  const spokenText =
+    isJa && !matchingVoice ? japaneseToPronounceableRomaji(text) : text;
+  const spokenLang = isJa && !matchingVoice ? 'fr-FR' : lang;
+
+  const runSpeak = () => {
+    if (seqId !== speakSequenceId) return;
+    try {
+      window.speechSynthesis.resume();
+      const utterance = new SpeechSynthesisUtterance(spokenText);
+      utterance.lang = spokenLang;
+      utterance.rate = Math.max(0.5, Math.min(1.4, rate));
+      utterance.volume = 1;
+      if (matchingVoice) {
+        utterance.voice = matchingVoice;
+      }
+
+      // Strong module-level ref prevents Chrome GC bug that silently kills speech
+      activeUtteranceRef = utterance;
+
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        if (activeUtteranceRef === utterance) activeUtteranceRef = null;
+        options?.onEnd?.();
+      };
+
+      utterance.onstart = () => {
+        if (seqId === speakSequenceId) options?.onStart?.();
+      };
+      utterance.onend = done;
+      utterance.onerror = () => {
+        if (finished) return;
+        finished = true;
+        if (activeUtteranceRef === utterance) activeUtteranceRef = null;
+        options?.onError?.();
+      };
+
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      options?.onError?.();
+    }
+  };
+
+  try {
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+      // Short delay avoids Chrome's cancel()+speak() race condition that drops audio
+      window.setTimeout(runSpeak, 40);
+    } else {
+      runSpeak();
+    }
+    return true;
+  } catch {
+    options?.onError?.();
+    return false;
+  }
+}
+
+async function fetchServerTtsUrl(
+  text: string,
+  lang: string,
+): Promise<string | null> {
+  const shortLang = lang.split('-')[0].toLowerCase();
+  const key = `${shortLang}:${text}`;
+  const existing = audioBlobCache.get(key);
+  if (existing) return existing;
+
+  try {
+    const res = await fetch(
+      `/api/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(shortLang)}`,
+    );
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (blob.size < 200) return null;
+    const url = URL.createObjectURL(blob);
+    audioBlobCache.set(key, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Plays crisp native Japanese (or target-language) audio reliably across Windows, Android,
+ * Linux, and sandboxed iframes:
+ * 1. Primary: cached `/api/tts` MP3 playback via HTML5 Audio (works even without OS Japanese voice packs).
+ * 2. Fallback: native browser Web Speech API (`speechSynthesis`) with Chrome bug workarounds.
+ * 3. Offline last-resort: phonetic Rōmaji reading so audio is never completely silent.
+ */
+export function speakText(
+  text: string,
+  lang: string,
+  options?: {
+    rate?: number;
+    onStart?: () => void;
+    onEnd?: () => void;
+    onError?: () => void;
+  },
+): void {
+  const cleanText = text.replace(/[〜~]/g, '').trim();
+  if (!cleanText || typeof window === 'undefined') {
+    options?.onError?.();
+    return;
+  }
+
+  stopSpeaking();
+  const mySeq = speakSequenceId;
+  const rate = options?.rate ?? 0.95;
+
+  // Attempt cached / server MP3 audio first for rock-solid Japanese pronunciation
+  const playViaServer = async () => {
+    const blobUrl = await fetchServerTtsUrl(cleanText, lang);
+    if (mySeq !== speakSequenceId) return;
+
+    if (blobUrl) {
+      try {
+        const audio = new Audio(blobUrl);
+        audio.playbackRate = Math.max(0.55, Math.min(1.3, rate));
+        activeAudioEl = audio;
+
+        audio.onplay = () => {
+          if (mySeq === speakSequenceId) options?.onStart?.();
+        };
+        audio.onended = () => {
+          if (activeAudioEl === audio) activeAudioEl = null;
+          if (mySeq === speakSequenceId) options?.onEnd?.();
+        };
+        audio.onerror = () => {
+          if (activeAudioEl === audio) activeAudioEl = null;
+          if (mySeq === speakSequenceId) {
+            speakWithBrowserSynthesis(cleanText, lang, rate, mySeq, options);
+          }
+        };
+
+        await audio.play();
+        return;
+      } catch {
+        // Autoplay policy or decode error -> fall back cleanly to Web Speech
+        activeAudioEl = null;
+      }
+    }
+
+    if (mySeq === speakSequenceId) {
+      speakWithBrowserSynthesis(cleanText, lang, rate, mySeq, options);
+    }
+  };
+
+  void playViaServer();
+}
+
+export interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  continuous: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: {error: string}) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+export interface SpeechRecognitionEventLike {
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      0: {transcript: string; confidence: number};
+    };
+  };
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+}
+
+export function isSpeechRecognitionSupported(): boolean {
+  return getSpeechRecognitionCtor() !== null;
+}
+
+export function createSpeechRecognizer(
+  lang: string,
+): SpeechRecognitionLike | null {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) return null;
+  const rec = new Ctor();
+  rec.lang = lang;
+  rec.interimResults = true;
+  rec.maxAlternatives = 3;
+  rec.continuous = false;
+  return rec;
+}

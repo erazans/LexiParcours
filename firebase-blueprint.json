@@ -1,0 +1,259 @@
+{
+  "entities": {
+    "UserProfileSync": {
+      "title": "UserProfileSync",
+      "description": "Synchronized learning progress, character mastery, and user preferences for cross-device sync between Android and Windows.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "xp": {
+          "type": "number",
+          "description": "Total accumulated experience points."
+        },
+        "dailyXp": {
+          "type": "number",
+          "description": "Experience points earned on the current study day."
+        },
+        "dailyGoalXp": {
+          "type": "number",
+          "description": "Daily XP target chosen by the learner."
+        },
+        "streakDays": {
+          "type": "number",
+          "description": "Consecutive study days streak."
+        },
+        "lastStudyDate": {
+          "type": "string",
+          "description": "Last study date in YYYY-MM-DD format or empty string.",
+          "maxLength": 32
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred UI color scheme."
+        },
+        "soundEffectsEnabled": {
+          "type": "boolean",
+          "description": "Whether UI sound feedback is enabled."
+        },
+        "speakOnTokenClick": {
+          "type": "boolean",
+          "description": "Whether Japanese words are spoken when clicked in sentence builder."
+        },
+        "readingDisplayMode": {
+          "type": "string",
+          "enum": ["romaji-all", "romaji-kanji", "furigana-kanji", "none"],
+          "description": "Display preference for romaji and furigana reading aids."
+        },
+        "progressiveKanji": {
+          "type": "boolean",
+          "description": "Whether kanji are introduced progressively as characters are mastered."
+        },
+        "completedLevels": {
+          "type": "object",
+          "description": "Map of completed level IDs to star ratings, best scores, and completion counts."
+        },
+        "characterMastery": {
+          "type": "object",
+          "description": "Map of Hiragana, Katakana, and Kanji IDs to mastery statistics."
+        },
+        "totalExercisesCompleted": {
+          "type": "number",
+          "description": "Total number of completed exercises."
+        },
+        "activeListId": {
+          "type": "string",
+          "description": "Currently selected vocabulary list or group ID.",
+          "maxLength": 128
+        },
+        "deletedListIds": {
+          "type": "array",
+          "description": "Bounded list of starter or custom list IDs explicitly deleted by the user."
+        },
+        "notifications": {
+          "type": "object",
+          "description": "Daily reminder notification preferences."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user sync profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync update."
+        }
+      },
+      "required": [
+        "uid",
+        "xp",
+        "dailyXp",
+        "dailyGoalXp",
+        "streakDays",
+        "lastStudyDate",
+        "theme",
+        "soundEffectsEnabled",
+        "speakOnTokenClick",
+        "readingDisplayMode",
+        "progressiveKanji",
+        "completedLevels",
+        "characterMastery",
+        "totalExercisesCompleted",
+        "activeListId",
+        "deletedListIds",
+        "notifications",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VocabListSync": {
+      "title": "VocabListSync",
+      "description": "A synchronized vocabulary list with its words and SM-2 spaced repetition state.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique list identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the vocabulary list.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional list description.",
+          "maxLength": 500
+        },
+        "sourceLang": {
+          "type": "string",
+          "description": "BCP-47 source language code.",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "targetLang": {
+          "type": "string",
+          "description": "BCP-47 target language code.",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "words": {
+          "type": "array",
+          "description": "Bounded array of vocabulary word entries and SM-2 mastery fields (max 600)."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client epoch ms timestamp of last modification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of document creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last document update."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "description",
+        "sourceLang",
+        "targetLang",
+        "words",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VocabListGroupSync": {
+      "title": "VocabListGroupSync",
+      "description": "A synchronized merged group of vocabulary lists.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique group identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the merged list group.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "listIds": {
+          "type": "array",
+          "description": "Bounded array of member list IDs (1..50)."
+        },
+        "clientCreatedAt": {
+          "type": "number",
+          "description": "Client epoch ms timestamp of group creation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of document creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last document update."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "listIds",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileSync" },
+      "description": "Owner-isolated learning progress, mastery stats, and app settings for each authenticated user."
+    },
+    "/users/{userId}/lists/{listId}": {
+      "schema": { "$ref": "#/entities/VocabListSync" },
+      "description": "Owner-isolated vocabulary lists and SM-2 flashcard states synchronized across Android and Windows."
+    },
+    "/users/{userId}/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/VocabListGroupSync" },
+      "description": "Owner-isolated merged vocabulary list groups."
+    }
+  }
+}

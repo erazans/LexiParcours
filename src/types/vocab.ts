@@ -1,0 +1,195 @@
+export type ExerciseType =
+  | 'reading'
+  | 'writing'
+  | 'sentence'
+  | 'listening'
+  | 'speaking'
+  | 'pairs'
+  | 'visual-speaking';
+
+export type ReadingDisplayMode =
+  | 'romaji-all'
+  | 'romaji-kanji'
+  | 'furigana-kanji'
+  | 'none';
+
+export type ThemeMode = 'light' | 'dark';
+
+export interface LanguageOption {
+  code: string; // BCP-47 e.g. 'ja-JP'
+  shortCode: string; // e.g. 'JA'
+  label: string; // French label e.g. 'Japonais'
+  specialChars: string[];
+}
+
+export interface VocabWord {
+  id: string;
+  term: string; // e.g. '食べる' or 'おはよう'
+  reading?: string; // Kana reading e.g. 'たべる'
+  romaji?: string; // Rōmaji reading e.g. 'taberu'
+  translation: string; // French translation
+  phonetic?: string; // Optional display reading
+  exampleSentence?: string;
+  exampleReading?: string;
+  exampleTokens?: string[]; // Explicit tokens for Japanese sentence construction
+  exampleTranslation?: string;
+  category?: string;
+  /** Set dynamically when a word is projected inside a merged VocabListGroup */
+  sourceListId?: string;
+  // SM-2 Spaced Repetition fields
+  easeFactor: number;
+  intervalDays: number;
+  repetitions: number;
+  nextReviewAt: number; // epoch ms
+  correctCount: number;
+  wrongCount: number;
+  mastery: number; // 0..100
+}
+
+export interface VocabList {
+  id: string;
+  name: string;
+  description: string;
+  sourceLang: string; // 'fr-FR'
+  targetLang: string; // 'ja-JP'
+  words: VocabWord[];
+  createdAt: number;
+  updatedAt: number;
+  /** True when synthesized from a VocabListGroup */
+  isGroup?: boolean;
+  groupListIds?: string[];
+}
+
+export interface VocabListGroup {
+  id: string;
+  name: string;
+  listIds: string[];
+  createdAt: number;
+}
+
+export interface LevelCompletion {
+  stars: number; // 0..3
+  bestScore: number; // 0..100
+  completions: number;
+}
+
+export interface LevelUnit {
+  id: string;
+  listId: string;
+  index: number;
+  title: string;
+  subtitle: string;
+  words: VocabWord[];
+  isBoss: boolean;
+  stars: number;
+  bestScore: number;
+  completed: boolean;
+  unlocked: boolean;
+  masteryPercent: number;
+}
+
+export interface PairItem {
+  wordId: string;
+  jpDisplay: string;
+  reading?: string;
+  romaji?: string;
+  audioText: string;
+  translation: string;
+}
+
+export interface ExerciseItem {
+  id: string;
+  type: ExerciseType;
+  word: VocabWord;
+  instruction: string;
+  prompt: string;
+  promptReading?: string;
+  promptRomaji?: string;
+  promptPhonetic?: string;
+  promptSubtext?: string;
+  promptExampleSentence?: string;
+  isKanaReplaced?: boolean;
+  targetScript?: 'hiragana' | 'katakana';
+  targetAnswer: string;
+  acceptedAnswers: string[];
+  options?: string[];
+  sentenceTokens?: string[];
+  correctTokenOrder?: string[];
+  pairs?: PairItem[];
+  audioText: string;
+  audioLang: string;
+  hint?: string;
+  explanation?: string;
+}
+
+export type ScriptCategory = 'hiragana' | 'katakana' | 'kanji';
+
+export interface CharacterItem {
+  id: string;
+  char: string;
+  category: ScriptCategory;
+  group: string; // e.g. 'Voyelles (あ行)', 'Nombres & Temps'
+  romaji: string;
+  meaning?: string; // French meaning for Kanji
+  onyomi?: string; // e.g. 'ニチ・ジツ (nichi)'
+  kunyomi?: string; // e.g. 'ひ・か (hi)'
+  jlpt?: string; // e.g. 'JLPT N5'
+  grade?: string; // e.g. 'Kyōiku 1re année'
+  strokes: number;
+  mnemonic: string;
+  examples?: {word: string; reading: string; meaning: string}[];
+  /** Optional guided SVG stroke paths in a 0..100 coordinate space */
+  strokePaths?: string[];
+}
+
+export interface CharacterMastery {
+  score: number; // 0..100
+  tracedCount: number;
+  quizCorrect: number;
+  quizWrong: number;
+  lastPracticedAt: number;
+}
+
+export interface NotificationSettings {
+  enabled: boolean;
+  dailyReminderTime: string; // HH:mm
+  remindStreak: boolean;
+  remindFlashcards: boolean;
+  lastNotifiedDate: string | null; // YYYY-MM-DD
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  createdAt: number;
+  read: boolean;
+  kind: 'reminder' | 'milestone' | 'flashcard';
+}
+
+export interface UserProgress {
+  xp: number;
+  dailyXp: number;
+  dailyGoalXp: number;
+  streakDays: number;
+  lastStudyDate: string | null; // YYYY-MM-DD
+  theme: ThemeMode;
+  soundEffectsEnabled: boolean;
+  speakOnTokenClick: boolean;
+  readingDisplayMode: ReadingDisplayMode;
+  progressiveKanji: boolean;
+  completedLevels: Record<string, LevelCompletion>;
+  characterMastery: Record<string, CharacterMastery>;
+  totalExercisesCompleted: number;
+  activeListId: string;
+  notifications: NotificationSettings;
+  notificationFeed: AppNotification[];
+}
+
+export type ActiveTab =
+  | 'learn'
+  | 'kana-kanji'
+  | 'grammar'
+  | 'flashcards'
+  | 'lists'
+  | 'settings';

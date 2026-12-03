@@ -1,0 +1,620 @@
+import React, {useMemo, useState} from 'react';
+import {
+  BookMarked,
+  BookOpen,
+  Cloud,
+  CloudOff,
+  Compass,
+  Flame,
+  Languages,
+  Layers,
+  Moon,
+  Settings,
+  Sun,
+  Target,
+  Zap,
+} from 'lucide-react';
+import {ExerciseSession} from './components/ExerciseSession';
+import {FlashcardsView} from './components/FlashcardsView';
+import {GrammarView} from './components/GrammarView';
+import {KanaKanjiView} from './components/KanaKanjiView';
+import {LearningPath} from './components/LearningPath';
+import {ListsManagerView} from './components/ListsManagerView';
+import {
+  OfflineIndicator,
+  PWAInstallButton,
+} from './components/PWAInstallButton';
+import {SettingsNotificationsView} from './components/SettingsNotificationsView';
+import {ALL_CHARACTERS} from './data/japaneseCurriculum';
+import {getPlayerRank, useAppStore} from './hooks/useAppStore';
+import {
+  ActiveTab,
+  ExerciseItem,
+  ExerciseType,
+  LevelUnit,
+  VocabList,
+  VocabWord,
+} from './types/vocab';
+import {
+  buildLevelsForList,
+  generateLessonExercises,
+} from './utils/exerciseEngine';
+
+interface ActiveSessionState {
+  level: LevelUnit;
+  exercises: ExerciseItem[];
+  listId: string;
+  targetLang: string;
+}
+
+export default function App() {
+  const store = useAppStore();
+  const [activeTab, setActiveTab] = useState<ActiveTab>('learn');
+  const [openImportInitially, setOpenImportInitially] = useState(false);
+  const [session, setSession] = useState<ActiveSessionState | null>(null);
+
+  const levels = useMemo(() => {
+    if (!store.activeList) return [];
+    return buildLevelsForList(store.activeList, store.progress.completedLevels);
+  }, [store.activeList, store.progress.completedLevels]);
+
+  const rank = useMemo(
+    () => getPlayerRank(store.progress.xp),
+    [store.progress.xp],
+  );
+
+  const masteredCharsCount = useMemo(() => {
+    return ALL_CHARACTERS.filter(
+      (c) => (store.progress.characterMastery[c.id]?.score ?? 0) >= 60,
+    ).length;
+  }, [store.progress.characterMastery]);
+
+  const dailyPct = Math.min(
+    100,
+    Math.round(
+      (store.progress.dailyXp / Math.max(1, store.progress.dailyGoalXp)) * 100,
+    ),
+  );
+
+  const toggleTheme = () => {
+    store.updatePreferences({
+      theme: store.progress.theme === 'dark' ? 'light' : 'dark',
+    });
+  };
+
+  const handleStartLesson = (
+    level: LevelUnit,
+    mode: 'mixed' | ExerciseType,
+    overrideDeck?: VocabList,
+  ) => {
+    const deck = overrideDeck ?? store.activeList;
+    if (!deck) return;
+    const exercises = generateLessonExercises(
+      level.words,
+      deck.words,
+      deck.targetLang,
+      mode,
+      {
+        levelIndex: level.index,
+        characterMastery: store.progress.characterMastery,
+        progressiveKanji: store.progress.progressiveKanji,
+      },
+    );
+    if (exercises.length === 0) return;
+    setSession({
+      level,
+      exercises,
+      listId: deck.id,
+      targetLang: deck.targetLang,
+    });
+  };
+
+  const handleStartFlashcardDrill = (
+    words: VocabWord[],
+    mode: 'mixed' | ExerciseType,
+  ) => {
+    if (!store.activeList || words.length === 0) return;
+    const pseudoLevel: LevelUnit = {
+      id: `${store.activeList.id}:flashcard-drill`,
+      listId: store.activeList.id,
+      index: 3,
+      title: `Révision · ${store.activeList.name}`,
+      subtitle: `${words.length} mots`,
+      words,
+      isBoss: false,
+      stars: 0,
+      bestScore: 0,
+      completed: false,
+      unlocked: true,
+      masteryPercent: 0,
+    };
+    handleStartLesson(pseudoLevel, mode, store.activeList);
+  };
+
+  const handleStartListReview = (
+    deck: VocabList,
+    mode: 'mixed' | ExerciseType,
+  ) => {
+    if (deck.words.length === 0) return;
+    const pseudoLevel: LevelUnit = {
+      id: `${deck.id}:list-review`,
+      listId: deck.id,
+      index: 3,
+      title: `Révision · ${deck.name}`,
+      subtitle: `${deck.words.length} mots`,
+      words: deck.words,
+      isBoss: false,
+      stars: 0,
+      bestScore: 0,
+      completed: false,
+      unlocked: true,
+      masteryPercent: 0,
+    };
+    handleStartLesson(pseudoLevel, mode, deck);
+  };
+
+  const navItems: {
+    id: ActiveTab;
+    label: string;
+    mobileLabel: string;
+    icon: React.FC<{className?: string}>;
+    badge?: number;
+  }[] = [
+    {id: 'learn', label: 'Parcours', mobileLabel: 'Parcours', icon: Compass},
+    {
+      id: 'kana-kanji',
+      label: 'Kana & Kanji',
+      mobileLabel: 'Kana',
+      icon: Languages,
+    },
+    {
+      id: 'grammar',
+      label: 'Grammaire',
+      mobileLabel: 'Gramm.',
+      icon: BookOpen,
+    },
+    {
+      id: 'flashcards',
+      label: 'Cartes mémo',
+      mobileLabel: 'Cartes',
+      icon: Layers,
+      badge: store.dueFlashcardsCount > 0 ? store.dueFlashcardsCount : undefined,
+    },
+    {id: 'lists', label: 'Listes', mobileLabel: 'Listes', icon: BookMarked},
+    {
+      id: 'settings',
+      label: 'Paramètres',
+      mobileLabel: 'Réglages',
+      icon: Settings,
+      badge:
+        store.unreadNotificationsCount > 0
+          ? store.unreadNotificationsCount
+          : undefined,
+    },
+  ];
+
+  if (session) {
+    return (
+      <div className="min-h-screen bg-[#F7F9FB] px-4 py-5 text-slate-900 sm:px-6 lg:px-8 dark:bg-slate-950 dark:text-slate-100">
+        <ExerciseSession
+          level={session.level}
+          exercises={session.exercises}
+          targetLang={session.targetLang}
+          soundEnabled={store.progress.soundEffectsEnabled}
+          speakOnTokenClick={store.progress.speakOnTokenClick}
+          readingDisplayMode={store.progress.readingDisplayMode}
+          onWordResult={(wordId, isCorrect) =>
+            store.applyExerciseWordResult(session.listId, wordId, isCorrect)
+          }
+          onComplete={(result) => store.completeLesson(result)}
+          onExit={() => setSession(null)}
+        />
+        <OfflineIndicator />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F7F9FB] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+      {/* Mobile / Android Compact Top Bar (54px) */}
+      <header className="sticky top-0 z-30 flex h-[54px] items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
+        <span className="font-display text-lg font-extrabold tracking-tight text-emerald-700 whitespace-nowrap shrink-0 dark:text-emerald-400">
+          LexiParcours
+        </span>
+
+        <div className="flex items-center gap-3 font-mono text-xs font-semibold tabular-nums shrink-0">
+          <span className="inline-flex items-center gap-1 text-amber-600 whitespace-nowrap dark:text-amber-400">
+            <Flame className="h-4 w-4 fill-amber-500 text-amber-500 shrink-0" />
+            {store.progress.streakDays}j
+          </span>
+          <span className="inline-flex items-center gap-1 text-emerald-700 whitespace-nowrap dark:text-emerald-400">
+            <Zap className="h-4 w-4 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
+            {store.progress.xp} XP
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (store.cloudSync.user) {
+                setActiveTab('settings');
+              } else {
+                void store.signInWithGoogle();
+              }
+            }}
+            aria-label={
+              store.cloudSync.user
+                ? 'Synchronisation cloud active'
+                : 'Se connecter pour synchroniser Android et Windows'
+            }
+            className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+              store.cloudSync.user
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400'
+                : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            {store.cloudSync.user ? (
+              <Cloud className="h-4 w-4" />
+            ) : (
+              <CloudOff className="h-4 w-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={
+              store.progress.theme === 'dark'
+                ? 'Passer en mode clair'
+                : 'Passer en mode sombre'
+            }
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300"
+          >
+            {store.progress.theme === 'dark' ? (
+              <Sun className="h-4 w-4" />
+            ) : (
+              <Moon className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Responsive Shell */}
+      <div className="mx-auto flex max-w-[1400px] items-start gap-6 px-4 pt-5 pb-24 sm:px-6 lg:px-8 lg:py-8">
+        {/* Left Navigation Sidebar (Desktop / Windows) */}
+        <aside className="sticky top-8 hidden w-60 shrink-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 lg:flex dark:border-slate-800 dark:bg-slate-900">
+          <div>
+            <div className="px-2 pb-5">
+              <span className="font-display text-xl font-extrabold tracking-tight text-emerald-700 whitespace-nowrap dark:text-emerald-400">
+                LexiParcours
+              </span>
+            </div>
+
+            <nav aria-label="Navigation principale" className="space-y-1.5">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setOpenImportInitially(false);
+                      setActiveTab(item.id);
+                    }}
+                    className={`flex min-h-[46px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon
+                        className={`h-5 w-5 shrink-0 ${
+                          active
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge !== undefined && (
+                      <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums shrink-0 dark:text-emerald-400">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="mt-8 space-y-2.5 border-t border-slate-100 pt-5 dark:border-slate-800">
+            {store.cloudSync.user ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-left transition-colors hover:bg-emerald-50 dark:border-emerald-800/80 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/60"
+              >
+                <Cloud className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                    {store.cloudSync.user.displayName ||
+                      store.cloudSync.user.email ||
+                      'Compte synchronisé'}
+                  </div>
+                  <div className="truncate text-[11px] text-emerald-700 dark:text-emerald-400">
+                    {store.cloudSync.status === 'syncing'
+                      ? 'Synchronisation…'
+                      : store.cloudSync.status === 'offline'
+                        ? 'Hors ligne'
+                        : 'Sync Android ↔ PC'}
+                  </div>
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void store.signInWithGoogle()}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+              >
+                <Cloud className="h-4 w-4 shrink-0" />
+                <span>Sync Google (PC/Mobile)</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              {store.progress.theme === 'dark' ? (
+                <>
+                  <Sun className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span>Mode clair</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="h-4 w-4 text-slate-600 shrink-0" />
+                  <span>Mode sombre</span>
+                </>
+              )}
+            </button>
+            <PWAInstallButton compact={false} />
+          </div>
+        </aside>
+
+        {/* Central Content Area */}
+        <main className="min-w-0 flex-1">
+          {activeTab === 'learn' && (
+            <LearningPath
+              allDecks={store.allDecks}
+              activeList={store.activeList}
+              levels={levels}
+              dueFlashcardsCount={store.dueFlashcardsCount}
+              characterMastery={store.progress.characterMastery}
+              progressiveKanji={store.progress.progressiveKanji}
+              onSelectList={store.setActiveListId}
+              onStartLesson={(level, mode) => handleStartLesson(level, mode)}
+              onOpenFlashcards={() => setActiveTab('flashcards')}
+              onOpenKanaKanji={() => setActiveTab('kana-kanji')}
+              onOpenImport={() => {
+                setOpenImportInitially(true);
+                setActiveTab('lists');
+              }}
+            />
+          )}
+
+          {activeTab === 'kana-kanji' && (
+            <KanaKanjiView
+              characterMastery={store.progress.characterMastery}
+              soundEnabled={store.progress.soundEffectsEnabled}
+              onRecordPractice={store.recordCharacterPractice}
+            />
+          )}
+
+          {activeTab === 'grammar' && (
+            <GrammarView
+              readingDisplayMode={store.progress.readingDisplayMode}
+              soundEnabled={store.progress.soundEffectsEnabled}
+              onOpenLessonVocab={(vocabListId) => {
+                store.setActiveListId(vocabListId);
+                setOpenImportInitially(false);
+                setActiveTab('lists');
+              }}
+            />
+          )}
+
+          {activeTab === 'flashcards' && (
+            <FlashcardsView
+              allDecks={store.allDecks}
+              activeList={store.activeList}
+              soundEnabled={store.progress.soundEffectsEnabled}
+              readingDisplayMode={store.progress.readingDisplayMode}
+              characterMastery={store.progress.characterMastery}
+              progressiveKanji={store.progress.progressiveKanji}
+              onSelectList={store.setActiveListId}
+              onRateCard={store.rateCard}
+              onStartFlashcardDrill={handleStartFlashcardDrill}
+              onOpenLists={() => {
+                setOpenImportInitially(false);
+                setActiveTab('lists');
+              }}
+            />
+          )}
+
+          {activeTab === 'lists' && (
+            <ListsManagerView
+              lists={store.lists}
+              listGroups={store.listGroups}
+              groupDecks={store.groupDecks}
+              activeList={store.activeList}
+              readingDisplayMode={store.progress.readingDisplayMode}
+              initialImportOpen={openImportInitially}
+              onSelectList={store.setActiveListId}
+              onCreateList={store.addVocabList}
+              onAppendWords={store.appendWordsToList}
+              onDeleteList={store.deleteVocabList}
+              onCreateGroup={store.createListGroup}
+              onDeleteGroup={store.deleteListGroup}
+              onAddWord={store.addWordToList}
+              onDeleteWord={store.deleteWordFromList}
+              onStartListReview={handleStartListReview}
+              onGoToLearn={() => setActiveTab('learn')}
+              onGoToFlashcards={() => setActiveTab('flashcards')}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsNotificationsView
+              progress={store.progress}
+              dueFlashcardsCount={store.dueFlashcardsCount}
+              cloudSync={store.cloudSync}
+              onSignInWithGoogle={store.signInWithGoogle}
+              onSignOutGoogle={store.signOutGoogle}
+              onSyncNow={store.syncNow}
+              onUpdateNotifications={store.updateNotificationSettings}
+              onPushNotification={store.pushNotification}
+              onMarkAllRead={store.markAllNotificationsRead}
+              onUpdatePreferences={store.updatePreferences}
+              onResetProgress={store.resetProgress}
+            />
+          )}
+        </main>
+
+        {/* Right Progress & Stats Rail (Desktop xl:) */}
+        <aside className="sticky top-8 hidden w-72 shrink-0 space-y-5 xl:block">
+          {/* Streak & XP */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-amber-50/70 p-3.5 dark:bg-amber-950/40">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+                  <Flame className="h-4 w-4 fill-amber-500 text-amber-500 shrink-0" />
+                  <span>Série</span>
+                </div>
+                <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {store.progress.streakDays} j
+                </div>
+              </div>
+              <div className="rounded-xl bg-emerald-50/70 p-3.5 dark:bg-emerald-950/40">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  <Zap className="h-4 w-4 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
+                  <span>Total XP</span>
+                </div>
+                <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {store.progress.xp}
+                </div>
+              </div>
+            </div>
+
+            {/* Player Rank */}
+            <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Niveau {rank.level} · {rank.title}
+                </span>
+                <span className="font-mono text-slate-500 tabular-nums dark:text-slate-400">
+                  {rank.currentLevelXp}/{rank.nextLevelXp} XP
+                </span>
+              </div>
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all dark:bg-emerald-500"
+                  style={{
+                    width: `${Math.max(
+                      4,
+                      Math.round((rank.currentLevelXp / rank.nextLevelXp) * 100),
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Daily Goal */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                <Target className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Objectif du jour</span>
+              </div>
+              <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                {store.progress.dailyXp}/{store.progress.dailyGoalXp} XP
+              </span>
+            </div>
+            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                style={{width: `${Math.max(4, dailyPct)}%`}}
+              />
+            </div>
+            <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+              {dailyPct >= 100
+                ? 'Objectif validé pour aujourd’hui !'
+                : `Encore ${store.progress.dailyGoalXp - store.progress.dailyXp} XP pour valider votre journée.`}
+            </p>
+          </div>
+
+          {/* Kana & Kanji Official Progress Card */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                Kana & Kanji N5
+              </div>
+              <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                {masteredCharsCount}/{ALL_CHARACTERS.length}
+              </span>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Pratiquez les 46 Hiragana, 46 Katakana et les Kanji officiels de 1re année avec tracés et QCM.
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveTab('kana-kanji')}
+              className="mt-4 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-900 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-300"
+            >
+              Ouvrir l’atelier d’écriture
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      {/* Mobile / Android Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Navigation mobile"
+        className="fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+      >
+        <div className="grid h-16 grid-cols-6 items-center">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setOpenImportInitially(false);
+                  setActiveTab(item.id);
+                }}
+                className={`flex h-full flex-col items-center justify-center gap-1 px-0.5 transition-colors whitespace-nowrap ${
+                  active
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon
+                  className={`h-5 w-5 shrink-0 ${
+                    active
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                />
+                <span className="text-[10px] font-semibold tracking-tight sm:text-[11px]">
+                  {item.mobileLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <OfflineIndicator />
+    </div>
+  );
+}

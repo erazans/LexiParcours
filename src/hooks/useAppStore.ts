@@ -1,0 +1,833 @@
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {createWord, getStarterLists} from '../data/starterLists';
+import {
+  AppNotification,
+  CharacterMastery,
+  NotificationSettings,
+  ReadingDisplayMode,
+  ThemeMode,
+  UserProgress,
+  VocabList,
+  VocabListGroup,
+  VocabWord,
+} from '../types/vocab';
+import {
+  FlashcardRating,
+  isWordDue,
+  rateFlashcard,
+  updateWordFromExercise,
+} from '../utils/srs';
+import {useCloudSync} from './useCloudSync';
+
+const LISTS_KEY = 'lexiparcours_jp_lists_v3';
+const LEGACY_LISTS_KEY_V2 = 'lexiparcours_jp_lists_v2';
+const GROUPS_KEY = 'lexiparcours_jp_groups_v1';
+const DELETED_LISTS_KEY = 'lexiparcours_jp_deleted_lists_v1';
+const PROGRESS_KEY = 'lexiparcours_jp_progress_v2';
+
+function todayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function yesterdayKey(): string {
+  const d = new Date(Date.now() - 86400000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadLists(): VocabList[] {
+  try {
+    const raw = localStorage.getItem(LISTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as VocabList[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+
+    // One-time migration from v2: discard old pre-existing starter-* lists,
+    // install the 12 PDF lists, and keep any user-imported custom lists.
+    const starterLists = getStarterLists();
+    const legacyRaw = localStorage.getItem(LEGACY_LISTS_KEY_V2);
+    if (legacyRaw) {
+      const legacyParsed = JSON.parse(legacyRaw) as VocabList[];
+      if (Array.isArray(legacyParsed)) {
+        const customUserLists = legacyParsed.filter(
+          (l) => l && typeof l.id === 'string' && !l.id.startsWith('starter-'),
+        );
+        if (customUserLists.length > 0) {
+          return [...starterLists, ...customUserLists];
+        }
+      }
+    }
+    return starterLists;
+  } catch {
+    // Fallback
+  }
+  return getStarterLists();
+}
+
+function loadGroups(): VocabListGroup[] {
+  try {
+    const raw = localStorage.getItem(GROUPS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as VocabListGroup[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Fallback
+  }
+  return [];
+}
+
+function loadDeletedListIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_LISTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as string[];
+      if (Array.isArray(parsed)) {
+        return parsed.filter((id): id is string => typeof id === 'string');
+      }
+    }
+  } catch {
+    // Fallback
+  }
+  return [];
+}
+
+function defaultProgress(firstListId: string): UserProgress {
+  return {
+    xp: 0,
+    dailyXp: 0,
+    dailyGoalXp: 50,
+    streakDays: 0,
+    lastStudyDate: null,
+    theme: 'light',
+    soundEffectsEnabled: true,
+    speakOnTokenClick: true,
+    readingDisplayMode: 'furigana-kanji',
+    progressiveKanji: true,
+    completedLevels: {},
+    characterMastery: {},
+    totalExercisesCompleted: 0,
+    activeListId: firstListId,
+    notifications: {
+      enabled: false,
+      dailyReminderTime: '19:00',
+      remindStreak: true,
+      remindFlashcards: true,
+      lastNotifiedDate: null,
+    },
+    notificationFeed: [
+      {
+        id: 'welcome-jp-notif',
+        title: 'Bienvenue sur LexiParcours Japonais',
+        body: 'Entraînez-vous aux Hiragana, Katakana et Kanji officiels JLPT N5 dans l’onglet Kana & Kanji, ou lancez le Niveau 1 de vocabulaire.',
+        createdAt: Date.now(),
+        read: false,
+        kind: 'reminder',
+      },
+    ],
+  };
+}
+
+function loadProgress(firstListId: string): UserProgress {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as UserProgress;
+      const today = todayKey();
+      const isSameDay = parsed.lastStudyDate === today;
+      const isYesterday = parsed.lastStudyDate === yesterdayKey();
+      return {
+        ...defaultProgress(firstListId),
+        ...parsed,
+        theme: parsed.theme === 'dark' ? 'dark' : 'light',
+        dailyXp: isSameDay ? parsed.dailyXp : 0,
+        streakDays: isSameDay || isYesterday ? parsed.streakDays : 0,
+        characterMastery: parsed.characterMastery ?? {},
+        notifications: {
+          ...defaultProgress(firstListId).notifications,
+          ...(parsed.notifications ?? {}),
+        },
+        notificationFeed: Array.isArray(parsed.notificationFeed)
+          ? parsed.notificationFeed
+          : defaultProgress(firstListId).notificationFeed,
+      };
+    }
+  } catch {
+    // Fallback
+  }
+  return defaultProgress(firstListId);
+}
+
+export function getPlayerRank(xp: number): {
+  level: number;
+  title: string;
+  currentLevelXp: number;
+  nextLevelXp: number;
+} {
+  const xpPerLevel = 150;
+  const level = Math.floor(xp / xpPerLevel) + 1;
+  const currentLevelXp = xp % xpPerLevel;
+  const titles = [
+    'Débutant N5',
+    'Apprenti Kana',
+    'Lecteur Hiragana',
+    'Voyageur N5',
+    'Scribe Kanji',
+    'Interlocuteur N4',
+    'Érudit Japonais',
+    'Maître',
+  ];
+  const title = titles[Math.min(level - 1, titles.length - 1)];
+  return {level, title, currentLevelXp, nextLevelXp: xpPerLevel};
+}
+
+export function sendSystemNotification(title: string, body: string): boolean {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return false;
+  }
+  if (Notification.permission !== 'granted') {
+    return false;
+  }
+  try {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.ready
+        .then((reg) => {
+          reg.showNotification(title, {
+            body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+          });
+        })
+        .catch(() => {
+          new Notification(title, {body, icon: '/pwa-192x192.png'});
+        });
+    } else {
+      new Notification(title, {body, icon: '/pwa-192x192.png'});
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function useAppStore() {
+  const [lists, setLists] = useState<VocabList[]>(() => loadLists());
+  const [listGroups, setListGroups] = useState<VocabListGroup[]>(() =>
+    loadGroups(),
+  );
+  const [deletedListIds, setDeletedListIds] = useState<string[]>(() =>
+    loadDeletedListIds(),
+  );
+  const [progress, setProgress] = useState<UserProgress>(() => {
+    const initialLists = loadLists();
+    const firstId = initialLists[0]?.id ?? 'jp-lecon-1';
+    const loaded = loadProgress(firstId);
+    const hasActive =
+      initialLists.some((l) => l.id === loaded.activeListId) ||
+      loaded.activeListId.startsWith('group-');
+    return hasActive ? loaded : {...loaded, activeListId: firstId};
+  });
+
+  const handleApplyRemoteState = useCallback(
+    (patch: {
+      lists?: VocabList[];
+      listGroups?: VocabListGroup[];
+      progress?: UserProgress;
+      deletedListIds?: string[];
+    }) => {
+      if (patch.lists) setLists(patch.lists);
+      if (patch.listGroups) setListGroups(patch.listGroups);
+      if (patch.deletedListIds) setDeletedListIds(patch.deletedListIds);
+      if (patch.progress) setProgress(patch.progress);
+    },
+    [],
+  );
+
+  const {cloudSync, signInWithGoogle, signOutGoogle, syncNow} = useCloudSync({
+    lists,
+    listGroups,
+    progress,
+    deletedListIds,
+    onApplyRemoteState: handleApplyRemoteState,
+  });
+
+  // Sync Tailwind v4 `.dark` class on <html> and browser theme-color meta
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isDark = progress.theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isDark ? '#020617' : '#059669');
+    }
+  }, [progress.theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LISTS_KEY, JSON.stringify(lists));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [lists]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GROUPS_KEY, JSON.stringify(listGroups));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [listGroups]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DELETED_LISTS_KEY, JSON.stringify(deletedListIds));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [deletedListIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [progress]);
+
+  // Synthesize merged VocabList views for each user-created list group
+  const groupDecks = useMemo<VocabList[]>(() => {
+    return listGroups
+      .map((group) => {
+        const memberLists = group.listIds
+          .map((id) => lists.find((l) => l.id === id))
+          .filter((l): l is VocabList => Boolean(l));
+
+        const seenTerms = new Set<string>();
+        const mergedWords: VocabWord[] = [];
+        for (const ml of memberLists) {
+          for (const w of ml.words) {
+            const key = `${w.term.trim().toLowerCase()}::${w.translation.trim().toLowerCase()}`;
+            if (!seenTerms.has(key)) {
+              seenTerms.add(key);
+              mergedWords.push({...w, sourceListId: ml.id});
+            }
+          }
+        }
+
+        return {
+          id: group.id,
+          name: group.name,
+          description: `Groupe fusionné (${memberLists.length} listes : ${memberLists.map((m) => m.name).join(', ')})`,
+          sourceLang: memberLists[0]?.sourceLang ?? 'fr-FR',
+          targetLang: memberLists[0]?.targetLang ?? 'ja-JP',
+          words: mergedWords,
+          createdAt: group.createdAt,
+          updatedAt: Date.now(),
+          isGroup: true,
+          groupListIds: memberLists.map((m) => m.id),
+        };
+      })
+      .filter((g) => g.words.length > 0 || (g.groupListIds?.length ?? 0) > 0);
+  }, [listGroups, lists]);
+
+  const allDecks = useMemo(
+    () => [...lists, ...groupDecks],
+    [lists, groupDecks],
+  );
+
+  const activeList = useMemo(() => {
+    return (
+      allDecks.find((l) => l.id === progress.activeListId) ??
+      lists[0] ??
+      null
+    );
+  }, [allDecks, lists, progress.activeListId]);
+
+  const dueFlashcardsCount = useMemo(() => {
+    if (!activeList) return 0;
+    const now = Date.now();
+    return activeList.words.filter((w) => isWordDue(w, now)).length;
+  }, [activeList]);
+
+  const unreadNotificationsCount = useMemo(() => {
+    return progress.notificationFeed.filter((n) => !n.read).length;
+  }, [progress.notificationFeed]);
+
+  const pushNotification = useCallback(
+    (
+      title: string,
+      body: string,
+      kind: AppNotification['kind'] = 'reminder',
+      triggerSystem = false,
+    ) => {
+      const item: AppNotification = {
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title,
+        body,
+        createdAt: Date.now(),
+        read: false,
+        kind,
+      };
+      setProgress((prev) => ({
+        ...prev,
+        notificationFeed: [item, ...prev.notificationFeed].slice(0, 20),
+      }));
+      if (triggerSystem) {
+        sendSystemNotification(title, body);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const checkReminder = () => {
+      const {notifications, dailyXp, dailyGoalXp} = progress;
+      if (!notifications.enabled) return;
+      const today = todayKey();
+      if (notifications.lastNotifiedDate === today) return;
+
+      const [hh, mm] = notifications.dailyReminderTime.split(':').map(Number);
+      const now = new Date();
+      const scheduledMinutes = (hh || 19) * 60 + (mm || 0);
+      const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+      if (currentMinutes >= scheduledMinutes && dailyXp < dailyGoalXp) {
+        const remaining = dailyGoalXp - dailyXp;
+        const msg =
+          dueFlashcardsCount > 0
+            ? `Il vous reste ${remaining} XP pour votre objectif japonais et ${dueFlashcardsCount} cartes mémo à réviser.`
+            : `Il vous reste ${remaining} XP pour valider votre série du jour !`;
+        pushNotification('Rappel LexiParcours', msg, 'reminder', true);
+        setProgress((prev) => ({
+          ...prev,
+          notifications: {
+            ...prev.notifications,
+            lastNotifiedDate: today,
+          },
+        }));
+      }
+    };
+
+    checkReminder();
+    const timer = window.setInterval(checkReminder, 60000);
+    return () => window.clearInterval(timer);
+  }, [
+    progress.notifications.enabled,
+    progress.notifications.dailyReminderTime,
+    progress.notifications.lastNotifiedDate,
+    progress.dailyXp,
+    progress.dailyGoalXp,
+    dueFlashcardsCount,
+    pushNotification,
+  ]);
+
+  const setActiveListId = useCallback((listId: string) => {
+    setProgress((prev) => ({...prev, activeListId: listId}));
+  }, []);
+
+  const addVocabList = useCallback(
+    (payload: {
+      name: string;
+      description: string;
+      targetLang: string;
+      words: VocabWord[];
+    }) => {
+      const now = Date.now();
+      const newList: VocabList = {
+        id: `list-${now}`,
+        name: payload.name.trim() || 'Nouvelle liste',
+        description: payload.description.trim(),
+        sourceLang: 'fr-FR',
+        targetLang: payload.targetLang || 'ja-JP',
+        words: payload.words,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setLists((prev) => [newList, ...prev]);
+      setProgress((prev) => ({...prev, activeListId: newList.id}));
+      return newList;
+    },
+    [],
+  );
+
+  const deleteVocabList = useCallback((listId: string) => {
+    setDeletedListIds((prev) =>
+      Array.from(new Set([...prev, listId])).slice(-200),
+    );
+    setLists((prev) => {
+      const remaining = prev.filter((l) => l.id !== listId);
+      setProgress((p) => ({
+        ...p,
+        activeListId:
+          p.activeListId === listId ? (remaining[0]?.id ?? '') : p.activeListId,
+      }));
+      return remaining;
+    });
+    // Also clean this list out of any saved groups
+    setListGroups((prev) =>
+      prev
+        .map((g) => ({...g, listIds: g.listIds.filter((id) => id !== listId)}))
+        .filter((g) => g.listIds.length > 0),
+    );
+  }, []);
+
+  const createListGroup = useCallback((name: string, listIds: string[]) => {
+    const cleanIds = Array.from(new Set(listIds));
+    if (cleanIds.length < 2) return null;
+    const now = Date.now();
+    const group: VocabListGroup = {
+      id: `group-${now}`,
+      name: name.trim() || `Groupe (${cleanIds.length} listes)`,
+      listIds: cleanIds,
+      createdAt: now,
+    };
+    setListGroups((prev) => [group, ...prev]);
+    setProgress((prev) => ({...prev, activeListId: group.id}));
+    return group;
+  }, []);
+
+  const deleteListGroup = useCallback(
+    (groupId: string) => {
+      setListGroups((prev) => prev.filter((g) => g.id !== groupId));
+      setProgress((p) => ({
+        ...p,
+        activeListId:
+          p.activeListId === groupId ? (lists[0]?.id ?? '') : p.activeListId,
+      }));
+    },
+    [lists],
+  );
+
+  const addWordToList = useCallback(
+    (
+      listId: string,
+      data: {
+        term: string;
+        translation: string;
+        reading?: string;
+        romaji?: string;
+        exampleSentence?: string;
+        exampleTranslation?: string;
+        phonetic?: string;
+      },
+    ) => {
+      const word = createWord(
+        `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        data.term,
+        data.translation,
+        {
+          reading: data.reading?.trim() || undefined,
+          romaji: data.romaji?.trim() || undefined,
+          exampleSentence: data.exampleSentence?.trim() || undefined,
+          exampleTranslation: data.exampleTranslation?.trim() || undefined,
+          phonetic: data.phonetic?.trim() || undefined,
+        },
+      );
+      setLists((prev) =>
+        prev.map((l) =>
+          l.id === listId
+            ? {...l, words: [...l.words, word], updatedAt: Date.now()}
+            : l,
+        ),
+      );
+    },
+    [],
+  );
+
+  const appendWordsToList = useCallback(
+    (listId: string, newWords: VocabWord[]) => {
+      setLists((prev) =>
+        prev.map((l) =>
+          l.id === listId
+            ? {...l, words: [...l.words, ...newWords], updatedAt: Date.now()}
+            : l,
+        ),
+      );
+    },
+    [],
+  );
+
+  const deleteWordFromList = useCallback((listId: string, wordId: string) => {
+    setLists((prev) =>
+      prev.map((l) =>
+        l.id === listId || listId.startsWith('group-')
+          ? {
+              ...l,
+              updatedAt: Date.now(),
+              words: l.words.filter((w) => w.id !== wordId),
+            }
+          : l,
+      ),
+    );
+  }, []);
+
+  const applyExerciseWordResult = useCallback(
+    (listId: string, wordId: string, isCorrect: boolean) => {
+      const isGroupId = listId.startsWith('group-');
+      setLists((prev) =>
+        prev.map((l) => {
+          if (!isGroupId && l.id !== listId) return l;
+          const hasWord = l.words.some((w) => w.id === wordId);
+          if (!hasWord) return l;
+          return {
+            ...l,
+            updatedAt: Date.now(),
+            words: l.words.map((w) =>
+              w.id === wordId ? updateWordFromExercise(w, isCorrect) : w,
+            ),
+          };
+        }),
+      );
+    },
+    [],
+  );
+
+  const completeLesson = useCallback(
+    (payload: {
+      levelId: string;
+      accuracy: number;
+      earnedXp: number;
+      exercisesCount: number;
+    }) => {
+      const today = todayKey();
+      const stars =
+        payload.accuracy >= 90 ? 3 : payload.accuracy >= 70 ? 2 : 1;
+
+      setProgress((prev) => {
+        const prevLevel = prev.completedLevels[payload.levelId];
+        const isNewDay = prev.lastStudyDate !== today;
+        const continuesStreak =
+          prev.lastStudyDate === yesterdayKey() || prev.streakDays === 0;
+        const nextStreak = isNewDay
+          ? continuesStreak
+            ? prev.streakDays + 1
+            : 1
+          : Math.max(1, prev.streakDays);
+
+        const nextDailyXp = (isNewDay ? 0 : prev.dailyXp) + payload.earnedXp;
+        const justReachedGoal =
+          prev.dailyXp < prev.dailyGoalXp && nextDailyXp >= prev.dailyGoalXp;
+
+        const nextFeed = justReachedGoal
+          ? [
+              {
+                id: `goal-${Date.now()}`,
+                title: 'Objectif quotidien atteint',
+                body: `Bravo ! Vous avez atteint ${prev.dailyGoalXp} XP aujourd’hui (${nextStreak} j de série).`,
+                createdAt: Date.now(),
+                read: false,
+                kind: 'milestone' as const,
+              },
+              ...prev.notificationFeed,
+            ].slice(0, 20)
+          : prev.notificationFeed;
+
+        return {
+          ...prev,
+          xp: prev.xp + payload.earnedXp,
+          dailyXp: nextDailyXp,
+          streakDays: nextStreak,
+          lastStudyDate: today,
+          totalExercisesCompleted:
+            prev.totalExercisesCompleted + payload.exercisesCount,
+          completedLevels: {
+            ...prev.completedLevels,
+            [payload.levelId]: {
+              stars: Math.max(prevLevel?.stars ?? 0, stars),
+              bestScore: Math.max(prevLevel?.bestScore ?? 0, payload.accuracy),
+              completions: (prevLevel?.completions ?? 0) + 1,
+            },
+          },
+          notificationFeed: nextFeed,
+        };
+      });
+    },
+    [],
+  );
+
+  const recordCharacterPractice = useCallback(
+    (
+      charId: string,
+      outcome: {traced?: boolean; quizCorrect?: boolean; xpGain?: number},
+    ) => {
+      const today = todayKey();
+      const xpGain =
+        outcome.xpGain ??
+        (outcome.traced ? 8 : outcome.quizCorrect ? 6 : 1);
+
+      setProgress((prev) => {
+        const current: CharacterMastery = prev.characterMastery[charId] ?? {
+          score: 0,
+          tracedCount: 0,
+          quizCorrect: 0,
+          quizWrong: 0,
+          lastPracticedAt: Date.now(),
+        };
+
+        let nextScore = current.score;
+        if (outcome.traced) nextScore = Math.min(100, nextScore + 25);
+        if (outcome.quizCorrect === true)
+          nextScore = Math.min(100, nextScore + 20);
+        if (outcome.quizCorrect === false)
+          nextScore = Math.max(0, nextScore - 10);
+
+        const isNewDay = prev.lastStudyDate !== today;
+        const continuesStreak =
+          prev.lastStudyDate === yesterdayKey() || prev.streakDays === 0;
+        const nextStreak = isNewDay
+          ? continuesStreak
+            ? prev.streakDays + 1
+            : 1
+          : Math.max(1, prev.streakDays);
+
+        return {
+          ...prev,
+          xp: prev.xp + xpGain,
+          dailyXp: (isNewDay ? 0 : prev.dailyXp) + xpGain,
+          streakDays: nextStreak,
+          lastStudyDate: today,
+          totalExercisesCompleted: prev.totalExercisesCompleted + 1,
+          characterMastery: {
+            ...prev.characterMastery,
+            [charId]: {
+              score: nextScore,
+              tracedCount: current.tracedCount + (outcome.traced ? 1 : 0),
+              quizCorrect:
+                current.quizCorrect + (outcome.quizCorrect === true ? 1 : 0),
+              quizWrong:
+                current.quizWrong + (outcome.quizCorrect === false ? 1 : 0),
+              lastPracticedAt: Date.now(),
+            },
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  const rateCard = useCallback(
+    (listId: string, wordId: string, rating: FlashcardRating) => {
+      const isGroupId = listId.startsWith('group-');
+      setLists((prev) =>
+        prev.map((l) => {
+          if (!isGroupId && l.id !== listId) return l;
+          const hasWord = l.words.some((w) => w.id === wordId);
+          if (!hasWord) return l;
+          return {
+            ...l,
+            updatedAt: Date.now(),
+            words: l.words.map((w) =>
+              w.id === wordId ? rateFlashcard(w, rating) : w,
+            ),
+          };
+        }),
+      );
+      const bonusXp = rating === 'again' ? 2 : 5;
+      const today = todayKey();
+      setProgress((prev) => {
+        const isNewDay = prev.lastStudyDate !== today;
+        const continuesStreak =
+          prev.lastStudyDate === yesterdayKey() || prev.streakDays === 0;
+        return {
+          ...prev,
+          xp: prev.xp + bonusXp,
+          dailyXp: (isNewDay ? 0 : prev.dailyXp) + bonusXp,
+          streakDays: isNewDay
+            ? continuesStreak
+              ? prev.streakDays + 1
+              : 1
+            : Math.max(1, prev.streakDays),
+          lastStudyDate: today,
+        };
+      });
+    },
+    [],
+  );
+
+  const updateNotificationSettings = useCallback(
+    (patch: Partial<NotificationSettings>) => {
+      setProgress((prev) => ({
+        ...prev,
+        notifications: {...prev.notifications, ...patch},
+      }));
+    },
+    [],
+  );
+
+  const markAllNotificationsRead = useCallback(() => {
+    setProgress((prev) => ({
+      ...prev,
+      notificationFeed: prev.notificationFeed.map((n) => ({...n, read: true})),
+    }));
+  }, []);
+
+  const updatePreferences = useCallback(
+    (patch: {
+      dailyGoalXp?: number;
+      theme?: ThemeMode;
+      soundEffectsEnabled?: boolean;
+      speakOnTokenClick?: boolean;
+      readingDisplayMode?: ReadingDisplayMode;
+      progressiveKanji?: boolean;
+    }) => {
+      setProgress((prev) => ({...prev, ...patch}));
+    },
+    [],
+  );
+
+  const resetProgress = useCallback(() => {
+    const firstId = lists[0]?.id ?? '';
+    setProgress((prev) => ({
+      ...defaultProgress(firstId),
+      theme: prev.theme,
+    }));
+    setLists((prev) =>
+      prev.map((l) => ({
+        ...l,
+        words: l.words.map((w) => ({
+          ...w,
+          easeFactor: 2.5,
+          intervalDays: 0,
+          repetitions: 0,
+          nextReviewAt: Date.now(),
+          correctCount: 0,
+          wrongCount: 0,
+          mastery: 0,
+        })),
+      })),
+    );
+  }, [lists]);
+
+  return {
+    lists,
+    listGroups,
+    groupDecks,
+    allDecks,
+    activeList,
+    progress,
+    dueFlashcardsCount,
+    unreadNotificationsCount,
+    cloudSync,
+    signInWithGoogle,
+    signOutGoogle,
+    syncNow,
+    setActiveListId,
+    addVocabList,
+    deleteVocabList,
+    createListGroup,
+    deleteListGroup,
+    addWordToList,
+    appendWordsToList,
+    deleteWordFromList,
+    applyExerciseWordResult,
+    completeLesson,
+    recordCharacterPractice,
+    rateCard,
+    pushNotification,
+    updateNotificationSettings,
+    markAllNotificationsRead,
+    updatePreferences,
+    resetProgress,
+  };
+}
