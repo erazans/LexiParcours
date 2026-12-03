@@ -531,8 +531,8 @@ export const SettingsNotificationsView: React.FC<
                 <span>Windows (.exe)</span>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Exécutable Windows 64 bits généré dans{' '}
-                <code className="font-mono">Installer/LexiParcours-Windows.exe</code> : installe les raccourcis Bureau & Menu Démarrer et ouvre LexiParcours en fenêtre dédiée.
+                Assistant d’installation Windows (NSIS) généré dans{' '}
+                <code className="font-mono">Installer/LexiParcours-Windows.exe</code> : choix utilisateur, dossier d’installation, raccourcis, désinstalleur Windows et fenêtre dédiée (sans Edge).
               </p>
               <a
                 href="/api/installer/LexiParcours-Windows.exe"

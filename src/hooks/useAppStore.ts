@@ -24,6 +24,17 @@ const LEGACY_LISTS_KEY_V2 = 'lexiparcours_jp_lists_v2';
 const GROUPS_KEY = 'lexiparcours_jp_groups_v1';
 const DELETED_LISTS_KEY = 'lexiparcours_jp_deleted_lists_v1';
 const PROGRESS_KEY = 'lexiparcours_jp_progress_v2';
+const THEME_KEY = 'lexiparcours_theme_v1';
+
+function loadSavedTheme(): ThemeMode {
+  try {
+    const raw = localStorage.getItem(THEME_KEY);
+    if (raw === 'light' || raw === 'dark') return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'dark';
+}
 
 function todayKey(): string {
   const d = new Date();
@@ -100,7 +111,7 @@ function defaultProgress(firstListId: string): UserProgress {
     dailyGoalXp: 50,
     streakDays: 0,
     lastStudyDate: null,
-    theme: 'light',
+    theme: loadSavedTheme(),
     soundEffectsEnabled: true,
     speakOnTokenClick: true,
     readingDisplayMode: 'furigana-kanji',
@@ -130,6 +141,16 @@ function defaultProgress(firstListId: string): UserProgress {
 }
 
 function loadProgress(firstListId: string): UserProgress {
+  let explicitTheme: ThemeMode | null = null;
+  try {
+    const rawTheme = localStorage.getItem(THEME_KEY);
+    if (rawTheme === 'light' || rawTheme === 'dark') {
+      explicitTheme = rawTheme;
+    }
+  } catch {
+    // Ignore
+  }
+
   try {
     const raw = localStorage.getItem(PROGRESS_KEY);
     if (raw) {
@@ -137,10 +158,12 @@ function loadProgress(firstListId: string): UserProgress {
       const today = todayKey();
       const isSameDay = parsed.lastStudyDate === today;
       const isYesterday = parsed.lastStudyDate === yesterdayKey();
+      const resolvedTheme: ThemeMode =
+        explicitTheme ?? (parsed.theme === 'light' ? 'light' : 'dark');
       return {
         ...defaultProgress(firstListId),
         ...parsed,
-        theme: parsed.theme === 'dark' ? 'dark' : 'light',
+        theme: resolvedTheme,
         dailyXp: isSameDay ? parsed.dailyXp : 0,
         streakDays: isSameDay || isYesterday ? parsed.streakDays : 0,
         characterMastery: parsed.characterMastery ?? {},
@@ -239,7 +262,13 @@ export function useAppStore() {
       if (patch.lists) setLists(patch.lists);
       if (patch.listGroups) setListGroups(patch.listGroups);
       if (patch.deletedListIds) setDeletedListIds(patch.deletedListIds);
-      if (patch.progress) setProgress(patch.progress);
+      if (patch.progress) {
+        const incomingProgress = patch.progress;
+        setProgress((prev) => ({
+          ...incomingProgress,
+          theme: prev.theme,
+        }));
+      }
     },
     [],
   );
@@ -252,7 +281,7 @@ export function useAppStore() {
     onApplyRemoteState: handleApplyRemoteState,
   });
 
-  // Sync Tailwind v4 `.dark` class on <html> and browser theme-color meta
+  // Sync Tailwind v4 `.dark` class on <html>, browser theme-color meta, and dedicated theme key
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const isDark = progress.theme === 'dark';
@@ -260,6 +289,11 @@ export function useAppStore() {
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', isDark ? '#020617' : '#059669');
+    }
+    try {
+      localStorage.setItem(THEME_KEY, progress.theme);
+    } catch {
+      // Ignore quota errors
     }
   }, [progress.theme]);
 
@@ -771,7 +805,28 @@ export function useAppStore() {
       readingDisplayMode?: ReadingDisplayMode;
       progressiveKanji?: boolean;
     }) => {
-      setProgress((prev) => ({...prev, ...patch}));
+      if (patch.theme === 'light' || patch.theme === 'dark') {
+        try {
+          localStorage.setItem(THEME_KEY, patch.theme);
+        } catch {
+          // Ignore quota errors
+        }
+        if (typeof document !== 'undefined') {
+          document.documentElement.classList.toggle(
+            'dark',
+            patch.theme === 'dark',
+          );
+        }
+      }
+      setProgress((prev) => {
+        const next = {...prev, ...patch};
+        try {
+          localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore quota errors
+        }
+        return next;
+      });
     },
     [],
   );

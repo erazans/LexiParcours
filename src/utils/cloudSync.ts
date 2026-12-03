@@ -125,7 +125,7 @@ function sanitizeReadingMode(mode: unknown): ReadingDisplayMode {
 }
 
 function sanitizeTheme(theme: unknown): ThemeMode {
-  return theme === 'dark' ? 'dark' : 'light';
+  return theme === 'light' ? 'light' : 'dark';
 }
 
 export function buildUserProfileCreatePayload(
@@ -454,6 +454,7 @@ export function mergeUserProgress(
 
   return {
     ...remote,
+    theme: local.theme,
     xp: Math.max(local.xp, remote.xp),
     dailyXp,
     streakDays: Math.max(local.streakDays, remote.streakDays),

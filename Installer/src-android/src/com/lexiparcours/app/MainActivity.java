@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(Color.parseColor("#F7F9FB"));
+        rootLayout.setBackgroundColor(Color.parseColor("#020617"));
         setContentView(rootLayout);
 
         localServer = new LocalWebServer(getAssets());
@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
         }
 
         webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#020617"));
         rootLayout.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));

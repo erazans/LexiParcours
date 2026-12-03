@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="fr" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -11,14 +11,14 @@
     <meta property="og:title" content="LexiParcours — Japonais, Kana, Kanji et Vocabulaire" />
     <meta
       property="og:description"
-      content="Application Android et Windows d'apprentissage du japonais par niveaux : vocabulaire, kana, kanji officiels avec tracés, QCM et cartes mémo."
+      content="Application Android et Windows d'apprentissage du japonais par niveaux : vocabulaire, kana (hiragana et katakana), kanji officiels avec tracés, QCM et cartes mémo."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#059669" />
+    <meta name="theme-color" content="#020617" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="LexiParcours" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -31,14 +31,25 @@
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem('lexiparcours_jp_progress_v2');
-          if (raw) {
-            var parsed = JSON.parse(raw);
-            if (parsed && parsed.theme === 'dark') {
-              document.documentElement.classList.add('dark');
+          var savedTheme = localStorage.getItem('lexiparcours_theme_v1');
+          if (savedTheme !== 'light' && savedTheme !== 'dark') {
+            var raw = localStorage.getItem('lexiparcours_jp_progress_v2');
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && (parsed.theme === 'light' || parsed.theme === 'dark')) {
+                savedTheme = parsed.theme;
+              }
             }
           }
-        } catch (e) {}
+          var isDark = savedTheme !== 'light';
+          document.documentElement.classList.toggle('dark', isDark);
+          var metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) {
+            metaTheme.setAttribute('content', isDark ? '#020617' : '#059669');
+          }
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
       })();
     </script>
   </head>

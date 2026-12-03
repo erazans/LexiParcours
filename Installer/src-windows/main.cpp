@@ -484,7 +484,7 @@ static uint16_t start_local_http_server() {
 }
 
 // ============================================================================
-// Self-Install, Shortcuts & Embedded WebView2Loader.dll Extraction
+// App Data Directory & WebView2Loader.dll Resolution
 // ============================================================================
 
 static BOOL file_exists_w(const wchar_t *path) {
@@ -493,80 +493,45 @@ static BOOL file_exists_w(const wchar_t *path) {
           !(attr & FILE_ATTRIBUTE_DIRECTORY));
 }
 
-static void create_shortcut_w(const wchar_t *shortcut_path,
-                              const wchar_t *target_exe,
-                              const wchar_t *working_dir,
-                              const wchar_t *description) {
-  IShellLinkW *psl = nullptr;
-  HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_IShellLinkW, reinterpret_cast<void **>(&psl));
-  if (SUCCEEDED(hr) && psl != nullptr) {
-    psl->SetPath(target_exe);
-    psl->SetWorkingDirectory(working_dir);
-    psl->SetDescription(description);
-    psl->SetIconLocation(target_exe, 0);
-
-    IPersistFile *ppf = nullptr;
-    hr = psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void **>(&ppf));
-    if (SUCCEEDED(hr) && ppf != nullptr) {
-      ppf->Save(shortcut_path, TRUE);
-      ppf->Release();
-    }
-    psl->Release();
-  }
-}
-
-static void ensure_installed_and_shortcuts(wchar_t *install_dir_out,
-                                           size_t install_dir_cap) {
+static void get_app_data_dir(wchar_t *dir_out, size_t dir_cap) {
   wchar_t local_app_data[MAX_PATH] = {0};
   if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0,
                               local_app_data))) {
     return;
   }
-
-  wchar_t install_dir[MAX_PATH] = {0};
-  swprintf(install_dir, MAX_PATH, L"%ls\\LexiParcours", local_app_data);
-  CreateDirectoryW(install_dir, nullptr);
-
-  if (install_dir_out && install_dir_cap > 0) {
-    wcsncpy(install_dir_out, install_dir, install_dir_cap - 1);
-    install_dir_out[install_dir_cap - 1] = L'\0';
-  }
-
-  wchar_t current_exe[MAX_PATH] = {0};
-  GetModuleFileNameW(nullptr, current_exe, MAX_PATH);
-
-  wchar_t target_exe[MAX_PATH] = {0};
-  swprintf(target_exe, MAX_PATH, L"%ls\\LexiParcours.exe", install_dir);
-
-  if (_wcsicmp(current_exe, target_exe) != 0) {
-    CopyFileW(current_exe, target_exe, FALSE);
-  }
-
-  const wchar_t *shortcut_exe =
-      file_exists_w(target_exe) ? target_exe : current_exe;
-
-  wchar_t desktop_dir[MAX_PATH] = {0};
-  if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0,
-                                 desktop_dir))) {
-    wchar_t desktop_lnk[MAX_PATH] = {0};
-    swprintf(desktop_lnk, MAX_PATH, L"%ls\\LexiParcours.lnk", desktop_dir);
-    create_shortcut_w(desktop_lnk, shortcut_exe, install_dir,
-                      L"LexiParcours - Apprentissage du japonais");
-  }
-
-  wchar_t start_menu[MAX_PATH] = {0};
-  if (SUCCEEDED(
-          SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, start_menu))) {
-    wchar_t start_lnk[MAX_PATH] = {0};
-    swprintf(start_lnk, MAX_PATH, L"%ls\\LexiParcours.lnk", start_menu);
-    create_shortcut_w(start_lnk, shortcut_exe, install_dir,
-                      L"LexiParcours - Apprentissage du japonais");
+  wchar_t data_dir[MAX_PATH] = {0};
+  swprintf(data_dir, MAX_PATH, L"%ls\\LexiParcours", local_app_data);
+  CreateDirectoryW(data_dir, nullptr);
+  if (dir_out && dir_cap > 0) {
+    wcsncpy(dir_out, data_dir, dir_cap - 1);
+    dir_out[dir_cap - 1] = L'\0';
   }
 }
 
-static BOOL extract_webview2_loader(const wchar_t *install_dir,
+static void get_exe_dir(wchar_t *dir_out, size_t dir_cap) {
+  wchar_t exe_path[MAX_PATH] = {0};
+  GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+  wchar_t *slash = wcsrchr(exe_path, L'\\');
+  if (slash) *slash = L'\0';
+  if (dir_out && dir_cap > 0) {
+    wcsncpy(dir_out, exe_path, dir_cap - 1);
+    dir_out[dir_cap - 1] = L'\0';
+  }
+}
+
+static BOOL resolve_webview2_loader(const wchar_t *app_data_dir,
                                     wchar_t *dll_path_out, size_t cap) {
+  // 1. Prefer WebView2Loader.dll installed alongside LexiParcours.exe by NSIS
+  wchar_t exe_dir[MAX_PATH] = {0};
+  get_exe_dir(exe_dir, MAX_PATH);
+  if (exe_dir[0] != L'\0') {
+    swprintf(dll_path_out, cap, L"%ls\\WebView2Loader.dll", exe_dir);
+    if (file_exists_w(dll_path_out)) {
+      return TRUE;
+    }
+  }
+
+  // 2. Fallback: extract embedded WebView2Loader.dll into %LOCALAPPDATA%\LexiParcours
   HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(WV2LOADER_RESOURCE_ID),
                              RT_RCDATA);
   if (!hRes) return FALSE;
@@ -576,8 +541,8 @@ static BOOL extract_webview2_loader(const wchar_t *install_dir,
   const void *bytes = LockResource(hData);
   if (!bytes) return FALSE;
 
-  if (install_dir && install_dir[0] != L'\0') {
-    swprintf(dll_path_out, cap, L"%ls\\WebView2Loader.dll", install_dir);
+  if (app_data_dir && app_data_dir[0] != L'\0') {
+    swprintf(dll_path_out, cap, L"%ls\\WebView2Loader.dll", app_data_dir);
   } else {
     wchar_t tmp[MAX_PATH] = {0};
     GetTempPathW(MAX_PATH, tmp);
@@ -594,7 +559,6 @@ static BOOL extract_webview2_loader(const wchar_t *install_dir,
     return written == size;
   }
 
-  // File might already exist and be locked by an existing handle
   return file_exists_w(dll_path_out);
 }
 
@@ -806,11 +770,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam,
     case WM_PAINT: {
       PAINTSTRUCT ps;
       HDC hdc = BeginPaint(hwnd, &ps);
-      HBRUSH bg = CreateSolidBrush(RGB(247, 249, 251));
+      HBRUSH bg = CreateSolidBrush(RGB(2, 6, 23));
       FillRect(hdc, &ps.rcPaint, bg);
       DeleteObject(bg);
       SetBkMode(hdc, TRANSPARENT);
-      SetTextColor(hdc, RGB(5, 150, 105));
+      SetTextColor(hdc, RGB(52, 211, 153));
       RECT rc = {};
       GetClientRect(hwnd, &rc);
       DrawTextW(hdc, L"Chargement de LexiParcours...", -1, &rc,
@@ -873,8 +837,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  wchar_t install_dir[MAX_PATH] = {0};
-  ensure_installed_and_shortcuts(install_dir, MAX_PATH);
+  wchar_t app_data_dir[MAX_PATH] = {0};
+  get_app_data_dir(app_data_dir, MAX_PATH);
 
   if (!load_embedded_bundle()) {
     MessageBoxW(nullptr,
@@ -906,7 +870,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   wc.hIcon = app_icon;
   wc.hIconSm = app_icon;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-  wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+  wc.hbrBackground = CreateSolidBrush(RGB(2, 6, 23));
   wc.lpszClassName = WINDOW_CLASS_NAME;
 
   if (!RegisterClassExW(&wc)) {
@@ -932,13 +896,30 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     return 1;
   }
 
+  // Enable dark native titlebar on Windows 10/11 to match dark mode default
+  HMODULE hDwmapi = LoadLibraryW(L"dwmapi.dll");
+  if (hDwmapi) {
+    typedef HRESULT(WINAPI * PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID,
+                                                        DWORD);
+    PFN_DwmSetWindowAttribute pDwmSet =
+        reinterpret_cast<PFN_DwmSetWindowAttribute>(
+            GetProcAddress(hDwmapi, "DwmSetWindowAttribute"));
+    if (pDwmSet) {
+      BOOL useDark = TRUE;
+      if (FAILED(pDwmSet(g_hwnd, 20, &useDark, sizeof(useDark)))) {
+        pDwmSet(g_hwnd, 19, &useDark, sizeof(useDark));
+      }
+    }
+    FreeLibrary(hDwmapi);
+  }
+
   ShowWindow(g_hwnd, nCmdShow ? nCmdShow : SW_SHOWNORMAL);
   UpdateWindow(g_hwnd);
 
-  // Extract & load embedded WebView2Loader.dll
+  // Resolve & load WebView2Loader.dll (installed dir first, fallback to embedded resource)
   wchar_t loader_dll[MAX_PATH] = {0};
   HMODULE hLoader = nullptr;
-  if (extract_webview2_loader(install_dir, loader_dll, MAX_PATH)) {
+  if (resolve_webview2_loader(app_data_dir, loader_dll, MAX_PATH)) {
     hLoader = LoadLibraryW(loader_dll);
   }
   if (!hLoader) {
@@ -958,8 +939,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     DestroyWindow(g_hwnd);
   } else {
     wchar_t user_data_dir[MAX_PATH] = {0};
-    if (install_dir[0] != L'\0') {
-      swprintf(user_data_dir, MAX_PATH, L"%ls\\WebView2Data", install_dir);
+    if (app_data_dir[0] != L'\0') {
+      swprintf(user_data_dir, MAX_PATH, L"%ls\\WebView2Data", app_data_dir);
       CreateDirectoryW(user_data_dir, nullptr);
     }
 

@@ -25,8 +25,8 @@ export default defineConfig(() => {
           short_name: 'LexiParcours',
           description:
             'Apprenez vos listes de vocabulaire sur Android et Windows avec exercices interactifs, cartes mémo et niveaux.',
-          theme_color: '#059669',
-          background_color: '#F7F9FB',
+          theme_color: '#020617',
+          background_color: '#020617',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',
