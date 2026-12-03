@@ -29,7 +29,7 @@ jobs:
         run: npm install --no-save --legacy-peer-deps electron electron-builder
 
       - name: Package Windows .exe (Installer + Portable)
-        run: npx electron-builder --config electron-builder.json --win
+        run: npx electron-builder --config electron-builder.json --win --publish never
 
       - name: Upload Windows .exe artifacts
         uses: actions/upload-artifact@v7
