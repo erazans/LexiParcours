@@ -4,16 +4,12 @@ import {
   BellRing,
   Check,
   CheckCheck,
-  Cloud,
   Copy,
   Download,
   Languages,
-  LogIn,
-  LogOut,
   Monitor,
   Moon,
   Package,
-  RefreshCw,
   RotateCcw,
   Smartphone,
   Sparkles,
@@ -31,13 +27,15 @@ import {
   UserProgress,
 } from '../types/vocab';
 import {PWAInstallButton} from './PWAInstallButton';
+import {QrSyncPanel} from './QrSyncPanel';
 
 interface SettingsNotificationsViewProps {
   progress: UserProgress;
   dueFlashcardsCount: number;
   cloudSync: CloudSyncState;
-  onSignInWithGoogle: () => Promise<void>;
-  onSignOutGoogle: () => Promise<void>;
+  onCreateNewSyncKey: () => Promise<string>;
+  onConnectWithSyncKey: (rawKey: string) => Promise<boolean>;
+  onDisconnectSync: () => void;
   onSyncNow: () => Promise<void>;
   onUpdateNotifications: (patch: Partial<NotificationSettings>) => void;
   onPushNotification: (
@@ -96,8 +94,9 @@ export const SettingsNotificationsView: React.FC<
   progress,
   dueFlashcardsCount,
   cloudSync,
-  onSignInWithGoogle,
-  onSignOutGoogle,
+  onCreateNewSyncKey,
+  onConnectWithSyncKey,
+  onDisconnectSync,
   onSyncNow,
   onUpdateNotifications,
   onPushNotification,
@@ -185,114 +184,14 @@ export const SettingsNotificationsView: React.FC<
         </h1>
       </section>
 
-      {/* Online Cloud Sync Android <-> Windows */}
-      <section className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5 sm:p-6 dark:border-emerald-900/70 dark:bg-slate-900">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
-              <Cloud className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-                Synchronisation en ligne Android ↔ Windows
-              </h2>
-              <p className="mt-0.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                Connectez le même compte Google sur votre PC Windows et votre téléphone Android pour synchroniser automatiquement en temps réel vos XP, séries, listes, groupes, cartes mémo et maîtrises Kana/Kanji.
-              </p>
-            </div>
-          </div>
-
-          {!cloudSync.user ? (
-            <button
-              type="button"
-              disabled={cloudSync.signingIn}
-              onClick={() => void onSignInWithGoogle()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap shrink-0"
-            >
-              <LogIn className="h-4 w-4 shrink-0" />
-              <span>
-                {cloudSync.signingIn
-                  ? 'Connexion en cours…'
-                  : 'Se connecter avec Google'}
-              </span>
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void onSyncNow()}
-                disabled={cloudSync.status === 'syncing'}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80"
-              >
-                <RefreshCw
-                  className={`h-4 w-4 shrink-0 ${
-                    cloudSync.status === 'syncing' ? 'animate-spin' : ''
-                  }`}
-                />
-                <span>Synchroniser</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void onSignOutGoogle()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                <LogOut className="h-4 w-4 shrink-0" />
-                <span>Déconnexion</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {cloudSync.user && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/60">
-            <div className="flex items-center gap-3 min-w-0">
-              {cloudSync.user.photoURL ? (
-                <img
-                  src={cloudSync.user.photoURL}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  className="h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
-                />
-              ) : (
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-xs font-bold text-white">
-                  {(cloudSync.user.displayName || cloudSync.user.email || 'U')
-                    .slice(0, 1)
-                    .toUpperCase()}
-                </span>
-              )}
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {cloudSync.user.displayName || 'Compte Google'}
-                </div>
-                <div className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  {cloudSync.user.email}
-                </div>
-              </div>
-            </div>
-
-            <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              {cloudSync.status === 'syncing'
-                ? 'Synchronisation en cours…'
-                : cloudSync.status === 'offline'
-                  ? 'Hors ligne · reprise automatique au retour du réseau'
-                  : cloudSync.lastSyncedAt
-                    ? `Synchronisé à ${new Date(
-                        cloudSync.lastSyncedAt,
-                      ).toLocaleTimeString('fr-FR', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}`
-                    : 'Synchronisation active'}
-            </div>
-          </div>
-        )}
-
-        {cloudSync.errorMessage && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200">
-            {cloudSync.errorMessage}
-          </div>
-        )}
-      </section>
+      {/* Online Encrypted Cloud Sync Android <-> Windows (Secret Key + QR Code) */}
+      <QrSyncPanel
+        cloudSync={cloudSync}
+        onCreateNewSyncKey={onCreateNewSyncKey}
+        onConnectWithSyncKey={onConnectWithSyncKey}
+        onDisconnectSync={onDisconnectSync}
+        onSyncNow={onSyncNow}
+      />
 
       {/* 0. Appearance: Light / Dark Mode Switch */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
@@ -574,7 +473,7 @@ export const SettingsNotificationsView: React.FC<
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                 Paquet Android signé (v1/v2/v3, Android 6 à 15+) généré dans{' '}
-                <code className="font-mono">Installer/LexiParcours-Android.apk</code> avec synchronisation Google, audio, micro et import de fichiers.
+                <code className="font-mono">Installer/LexiParcours-Android.apk</code> avec synchronisation Cloud chiffrée (QR Code), audio, micro et import de fichiers.
               </p>
               <a
                 href="/api/installer/LexiParcours-Android.apk"

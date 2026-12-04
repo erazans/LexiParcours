@@ -273,14 +273,20 @@ export function useAppStore() {
     [],
   );
 
-  const {cloudSync, signInWithGoogle, signOutGoogle, syncNow, clearCloudError} =
-    useCloudSync({
-      lists,
-      listGroups,
-      progress,
-      deletedListIds,
-      onApplyRemoteState: handleApplyRemoteState,
-    });
+  const {
+    cloudSync,
+    createNewSyncKey,
+    connectWithSyncKey,
+    disconnectSync,
+    syncNow,
+    clearCloudError,
+  } = useCloudSync({
+    lists,
+    listGroups,
+    progress,
+    deletedListIds,
+    onApplyRemoteState: handleApplyRemoteState,
+  });
 
   // Sync Tailwind v4 `.dark` class on <html>, browser theme-color meta, and dedicated theme key
   useEffect(() => {
@@ -865,8 +871,9 @@ export function useAppStore() {
     dueFlashcardsCount,
     unreadNotificationsCount,
     cloudSync,
-    signInWithGoogle,
-    signOutGoogle,
+    createNewSyncKey,
+    connectWithSyncKey,
+    disconnectSync,
     syncNow,
     clearCloudError,
     setActiveListId,

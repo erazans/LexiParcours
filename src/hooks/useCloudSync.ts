@@ -1,39 +1,21 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {
-  getRedirectResult,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  User,
-} from 'firebase/auth';
-import {
-  collection,
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
   onSnapshot,
-  query,
+  serverTimestamp,
   setDoc,
   updateDoc,
-  where,
 } from 'firebase/firestore';
 import {
-  auth,
   db,
-  googleProvider,
   handleFirestoreError,
   isOfflineFirestoreError,
   OperationType,
 } from '../firebase';
 import {UserProgress, VocabList, VocabListGroup} from '../types/vocab';
 import {
-  buildUserProfileCreatePayload,
-  buildUserProfileUpdatePayload,
-  buildVocabGroupCreatePayload,
-  buildVocabGroupUpdatePayload,
-  buildVocabListCreatePayload,
-  buildVocabListUpdatePayload,
   mergeUserProgress,
   mergeVocabLists,
   parseRemoteProfile,
@@ -42,25 +24,30 @@ import {
   profileSignature,
   sanitizeFirestoreId,
 } from '../utils/cloudSync';
+import {
+  decryptJsonPayload,
+  DerivedVaultCredentials,
+  deriveVaultCredentials,
+  encryptJsonPayload,
+  generateSecretSyncKey,
+  maskSecretSyncKey,
+  parseSecretSyncKey,
+} from '../utils/syncCrypto';
+
+const SYNC_SECRET_STORAGE_KEY = 'lexiparcours_sync_secret_key_v1';
 
 export type CloudSyncStatus =
-  | 'signed-out'
+  | 'disconnected'
   | 'syncing'
   | 'synced'
   | 'offline'
   | 'error';
 
-export interface CloudSyncUser {
-  uid: string;
-  displayName: string | null;
-  email: string | null;
-  photoURL: string | null;
-}
-
 export interface CloudSyncState {
-  user: CloudSyncUser | null;
-  authReady: boolean;
-  signingIn: boolean;
+  connected: boolean;
+  syncKey: string | null;
+  shortKeyLabel: string | null;
+  connecting: boolean;
   status: CloudSyncStatus;
   lastSyncedAt: number | null;
   errorMessage: string | null;
@@ -77,6 +64,31 @@ interface UseCloudSyncParams {
     progress?: UserProgress;
     deletedListIds?: string[];
   }) => void;
+}
+
+interface EncryptedProfilePayload {
+  xp: number;
+  dailyXp: number;
+  dailyGoalXp: number;
+  streakDays: number;
+  lastStudyDate: string;
+  theme: string;
+  soundEffectsEnabled: boolean;
+  speakOnTokenClick: boolean;
+  readingDisplayMode: string;
+  progressiveKanji: boolean;
+  completedLevels: UserProgress['completedLevels'];
+  characterMastery: UserProgress['characterMastery'];
+  totalExercisesCompleted: number;
+  activeListId: string;
+  deletedListIds: string[];
+  notifications: {
+    enabled: boolean;
+    dailyReminderTime: string;
+    remindStreak: boolean;
+    remindFlashcards: boolean;
+    lastNotifiedDate: string;
+  };
 }
 
 function listSignature(list: VocabList): string {
@@ -111,14 +123,104 @@ function groupSignature(group: VocabListGroup): string {
   });
 }
 
-function toCloudUser(u: User | null): CloudSyncUser | null {
-  if (!u) return null;
+function serializeProfileForEncryption(
+  progress: UserProgress,
+  deletedListIds: string[],
+): EncryptedProfilePayload {
   return {
-    uid: u.uid,
-    displayName: u.displayName,
-    email: u.email,
-    photoURL: u.photoURL,
+    xp: progress.xp,
+    dailyXp: progress.dailyXp,
+    dailyGoalXp: progress.dailyGoalXp,
+    streakDays: progress.streakDays,
+    lastStudyDate: progress.lastStudyDate ?? '',
+    theme: progress.theme,
+    soundEffectsEnabled: progress.soundEffectsEnabled,
+    speakOnTokenClick: progress.speakOnTokenClick,
+    readingDisplayMode: progress.readingDisplayMode,
+    progressiveKanji: progress.progressiveKanji,
+    completedLevels: progress.completedLevels,
+    characterMastery: progress.characterMastery,
+    totalExercisesCompleted: progress.totalExercisesCompleted,
+    activeListId: progress.activeListId ?? '',
+    deletedListIds: Array.from(new Set(deletedListIds)).slice(0, 200),
+    notifications: {
+      enabled: Boolean(progress.notifications?.enabled),
+      dailyReminderTime: progress.notifications?.dailyReminderTime || '19:00',
+      remindStreak: Boolean(progress.notifications?.remindStreak ?? true),
+      remindFlashcards: Boolean(
+        progress.notifications?.remindFlashcards ?? true,
+      ),
+      lastNotifiedDate: progress.notifications?.lastNotifiedDate ?? '',
+    },
   };
+}
+
+function serializeListForEncryption(list: VocabList): Record<string, unknown> {
+  return {
+    id: sanitizeFirestoreId(list.id, 'list'),
+    name: list.name,
+    description: list.description ?? '',
+    sourceLang: list.sourceLang || 'fr-FR',
+    targetLang: list.targetLang || 'ja-JP',
+    words: (list.words || []).slice(0, 600),
+    clientUpdatedAt: Number(list.updatedAt ?? Date.now()),
+  };
+}
+
+function serializeGroupForEncryption(
+  group: VocabListGroup,
+): Record<string, unknown> {
+  return {
+    id: sanitizeFirestoreId(group.id, 'group'),
+    name: group.name,
+    listIds: group.listIds.slice(0, 50),
+    clientCreatedAt: Number(group.createdAt ?? Date.now()),
+  };
+}
+
+function parseRevisionMap(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function sortSyncedLists(lists: VocabList[]): VocabList[] {
+  return [...lists].sort((a, b) => {
+    const aStarter = a.id.startsWith('jp-lecon-');
+    const bStarter = b.id.startsWith('jp-lecon-');
+    if (aStarter !== bStarter) return aStarter ? 1 : -1;
+    if (aStarter && bStarter) {
+      return a.id.localeCompare(b.id, undefined, {numeric: true});
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+}
+
+function readStoredSyncKey(): string | null {
+  try {
+    const raw = localStorage.getItem(SYNC_SECRET_STORAGE_KEY);
+    if (!raw) return null;
+    return parseSecretSyncKey(raw);
+  } catch {
+    return null;
+  }
+}
+
+function persistSyncKey(key: string | null): void {
+  try {
+    if (key) {
+      localStorage.setItem(SYNC_SECRET_STORAGE_KEY, key);
+    } else {
+      localStorage.removeItem(SYNC_SECRET_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function useCloudSync({
@@ -128,10 +230,13 @@ export function useCloudSync({
   deletedListIds,
   onApplyRemoteState,
 }: UseCloudSyncParams) {
-  const [user, setUser] = useState<CloudSyncUser | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
-  const [status, setStatus] = useState<CloudSyncStatus>('signed-out');
+  const [syncKey, setSyncKey] = useState<string | null>(() =>
+    readStoredSyncKey(),
+  );
+  const [connecting, setConnecting] = useState(false);
+  const [status, setStatus] = useState<CloudSyncStatus>(() =>
+    readStoredSyncKey() ? 'syncing' : 'disconnected',
+  );
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -142,227 +247,339 @@ export function useCloudSync({
   const applyRemoteRef = useRef(onApplyRemoteState);
   applyRemoteRef.current = onApplyRemoteState;
 
-  // Sync tracking refs
+  // Active vault tracking refs
+  const credsRef = useRef<DerivedVaultCredentials | null>(null);
   const readyForWritesRef = useRef(false);
   const lastProfileSigRef = useRef<string>('');
+  const lastProfileCipherRef = useRef<string>('');
   const remoteListSigsRef = useRef<Map<string, string>>(new Map());
+  const remoteListRevsRef = useRef<Record<string, number>>({});
+  const remoteListsCacheRef = useRef<Map<string, VocabList>>(new Map());
   const remoteGroupSigsRef = useRef<Map<string, string>>(new Map());
+  const remoteGroupRevsRef = useRef<Record<string, number>>({});
+  const remoteGroupsCacheRef = useRef<Map<string, VocabListGroup>>(new Map());
   const syncTimerRef = useRef<number | null>(null);
+  const isPushingRef = useRef(false);
 
-  const pushChangesToCloud = useCallback(
-    async (uid: string, forceAll = false) => {
-      if (!readyForWritesRef.current) return;
-      const {
-        lists: curLists,
-        listGroups: curGroups,
-        progress: curProgress,
-        deletedListIds: curDeleted,
-      } = localRef.current;
+  const pushChangesToVault = useCallback(async (forceAll = false) => {
+    const creds = credsRef.current;
+    if (!creds || !readyForWritesRef.current || isPushingRef.current) return;
 
-      let didWrite = false;
-      const nextProfileSig = profileSignature(curProgress, curDeleted);
+    const {
+      lists: curLists,
+      listGroups: curGroups,
+      progress: curProgress,
+      deletedListIds: curDeleted,
+    } = localRef.current;
 
-      try {
-        if (forceAll || nextProfileSig !== lastProfileSigRef.current) {
-          setStatus('syncing');
-          const userPath = `users/${uid}`;
-          try {
-            await updateDoc(
-              doc(db, 'users', uid),
-              buildUserProfileUpdatePayload(curProgress, curDeleted),
-            );
-          } catch (err) {
-            if (isOfflineFirestoreError(err)) {
-              setStatus('offline');
-              return;
-            }
-            handleFirestoreError(err, OperationType.UPDATE, userPath);
-          }
-          lastProfileSigRef.current = nextProfileSig;
-          didWrite = true;
-        }
+    const nextProfileSig = profileSignature(curProgress, curDeleted);
+    const profileChanged = forceAll || nextProfileSig !== lastProfileSigRef.current;
 
-        // Sync lists (create / update / delete)
-        const currentListIds = new Set<string>();
-        for (const list of curLists) {
-          const safeId = sanitizeFirestoreId(list.id, 'list');
-          currentListIds.add(safeId);
-          const sig = listSignature(list);
-          const prevSig = remoteListSigsRef.current.get(safeId);
+    // Detect list changes
+    const currentListIds = new Set<string>();
+    const listsToWrite: {safeId: string; list: VocabList; sig: string; isNew: boolean}[] = [];
+    for (const list of curLists.slice(0, 100)) {
+      const safeId = sanitizeFirestoreId(list.id, 'list');
+      currentListIds.add(safeId);
+      const sig = listSignature(list);
+      const prevSig = remoteListSigsRef.current.get(safeId);
+      if (forceAll || prevSig !== sig) {
+        listsToWrite.push({safeId, list, sig, isNew: !prevSig});
+      }
+    }
+    const listIdsToDelete: string[] = [];
+    for (const remoteId of Object.keys(remoteListRevsRef.current)) {
+      if (!currentListIds.has(remoteId)) {
+        listIdsToDelete.push(remoteId);
+      }
+    }
 
-          if (forceAll || prevSig !== sig) {
-            setStatus('syncing');
-            const listPath = `users/${uid}/lists/${safeId}`;
-            const listRef = doc(db, 'users', uid, 'lists', safeId);
-            if (!prevSig) {
-              try {
-                await setDoc(listRef, buildVocabListCreatePayload(uid, list));
-              } catch (err) {
-                if (isOfflineFirestoreError(err)) {
-                  setStatus('offline');
-                  return;
-                }
-                handleFirestoreError(err, OperationType.CREATE, listPath);
-              }
-            } else {
-              try {
-                await updateDoc(listRef, buildVocabListUpdatePayload(list));
-              } catch (err) {
-                if (isOfflineFirestoreError(err)) {
-                  setStatus('offline');
-                  return;
-                }
-                handleFirestoreError(err, OperationType.UPDATE, listPath);
-              }
-            }
-            remoteListSigsRef.current.set(safeId, sig);
-            didWrite = true;
-          }
-        }
+    // Detect group changes
+    const currentGroupIds = new Set<string>();
+    const groupsToWrite: {
+      safeId: string;
+      group: VocabListGroup;
+      sig: string;
+      isNew: boolean;
+    }[] = [];
+    for (const group of curGroups.slice(0, 50)) {
+      if (group.listIds.length === 0) continue;
+      const safeId = sanitizeFirestoreId(group.id, 'group');
+      currentGroupIds.add(safeId);
+      const sig = groupSignature(group);
+      const prevSig = remoteGroupSigsRef.current.get(safeId);
+      if (forceAll || prevSig !== sig) {
+        groupsToWrite.push({safeId, group, sig, isNew: !prevSig});
+      }
+    }
+    const groupIdsToDelete: string[] = [];
+    for (const remoteId of Object.keys(remoteGroupRevsRef.current)) {
+      if (!currentGroupIds.has(remoteId)) {
+        groupIdsToDelete.push(remoteId);
+      }
+    }
 
-        // Delete lists removed locally
-        for (const remoteId of Array.from(remoteListSigsRef.current.keys())) {
-          if (!currentListIds.has(remoteId)) {
-            setStatus('syncing');
-            const listPath = `users/${uid}/lists/${remoteId}`;
-            try {
-              await deleteDoc(doc(db, 'users', uid, 'lists', remoteId));
-            } catch (err) {
-              if (isOfflineFirestoreError(err)) {
-                setStatus('offline');
-                return;
-              }
-              handleFirestoreError(err, OperationType.DELETE, listPath);
-            }
-            remoteListSigsRef.current.delete(remoteId);
-            didWrite = true;
-          }
-        }
+    const hasSubcollectionChanges =
+      listsToWrite.length > 0 ||
+      listIdsToDelete.length > 0 ||
+      groupsToWrite.length > 0 ||
+      groupIdsToDelete.length > 0;
 
-        // Sync groups (create / update / delete)
-        const currentGroupIds = new Set<string>();
-        for (const group of curGroups) {
-          if (group.listIds.length === 0) continue;
-          const safeId = sanitizeFirestoreId(group.id, 'group');
-          currentGroupIds.add(safeId);
-          const sig = groupSignature(group);
-          const prevSig = remoteGroupSigsRef.current.get(safeId);
+    if (!profileChanged && !hasSubcollectionChanges) {
+      return;
+    }
 
-          if (forceAll || prevSig !== sig) {
-            setStatus('syncing');
-            const groupPath = `users/${uid}/groups/${safeId}`;
-            const groupRef = doc(db, 'users', uid, 'groups', safeId);
-            if (!prevSig) {
-              try {
-                await setDoc(
-                  groupRef,
-                  buildVocabGroupCreatePayload(uid, group),
-                );
-              } catch (err) {
-                if (isOfflineFirestoreError(err)) {
-                  setStatus('offline');
-                  return;
-                }
-                handleFirestoreError(err, OperationType.CREATE, groupPath);
-              }
-            } else {
-              try {
-                await updateDoc(groupRef, buildVocabGroupUpdatePayload(group));
-              } catch (err) {
-                if (isOfflineFirestoreError(err)) {
-                  setStatus('offline');
-                  return;
-                }
-                handleFirestoreError(err, OperationType.UPDATE, groupPath);
-              }
-            }
-            remoteGroupSigsRef.current.set(safeId, sig);
-            didWrite = true;
-          }
-        }
+    isPushingRef.current = true;
+    setStatus('syncing');
 
-        for (const remoteId of Array.from(remoteGroupSigsRef.current.keys())) {
-          if (!currentGroupIds.has(remoteId)) {
-            setStatus('syncing');
-            const groupPath = `users/${uid}/groups/${remoteId}`;
-            try {
-              await deleteDoc(doc(db, 'users', uid, 'groups', remoteId));
-            } catch (err) {
-              if (isOfflineFirestoreError(err)) {
-                setStatus('offline');
-                return;
-              }
-              handleFirestoreError(err, OperationType.DELETE, groupPath);
-            }
-            remoteGroupSigsRef.current.delete(remoteId);
-            didWrite = true;
-          }
-        }
+    try {
+      const now = Date.now();
+      const nextListRevs = {...remoteListRevsRef.current};
+      const nextGroupRevs = {...remoteGroupRevsRef.current};
 
-        if (didWrite || forceAll) {
-          setLastSyncedAt(Date.now());
-        }
-        setStatus('synced');
-        setErrorMessage(null);
-      } catch (err) {
-        setStatus('error');
-        setErrorMessage(
-          err instanceof Error
-            ? 'Erreur lors de la synchronisation cloud.'
-            : 'Erreur de synchronisation.',
+      // 1. Write modified lists
+      for (const item of listsToWrite) {
+        const encrypted = await encryptJsonPayload(
+          creds.aesKey,
+          serializeListForEncryption(item.list),
         );
-      }
-    },
-    [],
-  );
-
-  // Listen to Firebase Auth state and bootstrap real-time sync
-  useEffect(() => {
-    let unsubProfile: (() => void) | null = null;
-    let unsubLists: (() => void) | null = null;
-    let unsubGroups: (() => void) | null = null;
-    let cancelled = false;
-
-    const cleanupListeners = () => {
-      unsubProfile?.();
-      unsubLists?.();
-      unsubGroups?.();
-      unsubProfile = null;
-      unsubLists = null;
-      unsubGroups = null;
-      readyForWritesRef.current = false;
-      lastProfileSigRef.current = '';
-      remoteListSigsRef.current = new Map();
-      remoteGroupSigsRef.current = new Map();
-    };
-
-    const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
-      cleanupListeners();
-      setUser(toCloudUser(firebaseUser));
-      setAuthReady(true);
-
-      if (!firebaseUser) {
-        setStatus('signed-out');
-        setErrorMessage(null);
-        return;
-      }
-
-      const uid = firebaseUser.uid;
-      setStatus('syncing');
-      setErrorMessage(null);
-
-      try {
-        const userDocRef = doc(db, 'users', uid);
-        const userPath = `users/${uid}`;
-        let userSnap;
+        const listPath = `syncVaults/${creds.vaultId}/lists/${item.safeId}`;
+        const listRef = doc(db, 'syncVaults', creds.vaultId, 'lists', item.safeId);
+        const rev = Math.max(now, (nextListRevs[item.safeId] ?? 0) + 1);
         try {
-          userSnap = await getDoc(userDocRef);
+          if (item.isNew) {
+            await setDoc(listRef, {
+              id: item.safeId,
+              vaultId: creds.vaultId,
+              writeProof: creds.writeProof,
+              iv: encrypted.iv,
+              ciphertext: encrypted.ciphertext,
+              clientUpdatedAt: rev,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(listRef, {
+              iv: encrypted.iv,
+              ciphertext: encrypted.ciphertext,
+              clientUpdatedAt: rev,
+              updatedAt: serverTimestamp(),
+            });
+          }
         } catch (err) {
           if (isOfflineFirestoreError(err)) {
             setStatus('offline');
             return;
           }
-          handleFirestoreError(err, OperationType.GET, userPath);
+          // Fallback to setDoc if subdoc didn't exist remotely yet
+          try {
+            await setDoc(listRef, {
+              id: item.safeId,
+              vaultId: creds.vaultId,
+              writeProof: creds.writeProof,
+              iv: encrypted.iv,
+              ciphertext: encrypted.ciphertext,
+              clientUpdatedAt: rev,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (innerErr) {
+            if (isOfflineFirestoreError(innerErr)) {
+              setStatus('offline');
+              return;
+            }
+            handleFirestoreError(innerErr, OperationType.WRITE, listPath);
+          }
+        }
+        nextListRevs[item.safeId] = rev;
+        remoteListSigsRef.current.set(item.safeId, item.sig);
+        remoteListsCacheRef.current.set(item.safeId, item.list);
+      }
+
+      // 2. Delete removed lists
+      for (const remoteId of listIdsToDelete) {
+        const listRef = doc(db, 'syncVaults', creds.vaultId, 'lists', remoteId);
+        try {
+          await deleteDoc(listRef);
+        } catch (err) {
+          if (isOfflineFirestoreError(err)) {
+            setStatus('offline');
+            return;
+          }
+        }
+        delete nextListRevs[remoteId];
+        remoteListSigsRef.current.delete(remoteId);
+        remoteListsCacheRef.current.delete(remoteId);
+      }
+
+      // 3. Write modified groups
+      for (const item of groupsToWrite) {
+        const encrypted = await encryptJsonPayload(
+          creds.aesKey,
+          serializeGroupForEncryption(item.group),
+        );
+        const groupPath = `syncVaults/${creds.vaultId}/groups/${item.safeId}`;
+        const groupRef = doc(db, 'syncVaults', creds.vaultId, 'groups', item.safeId);
+        const rev = Math.max(now, (nextGroupRevs[item.safeId] ?? 0) + 1);
+        try {
+          if (item.isNew) {
+            await setDoc(groupRef, {
+              id: item.safeId,
+              vaultId: creds.vaultId,
+              writeProof: creds.writeProof,
+              iv: encrypted.iv,
+              ciphertext: encrypted.ciphertext,
+              clientUpdatedAt: rev,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(groupRef, {
+              iv: encrypted.iv,
+              ciphertext: encrypted.ciphertext,
+              clientUpdatedAt: rev,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          if (isOfflineFirestoreError(err)) {
+            setStatus('offline');
+            return;
+          }
+          try {
+            await setDoc(groupRef, {
+              id: item.safeId,
+              vaultId: creds.vaultId,
+              writeProof: creds.writeProof,
+              iv: encrypted.iv,
+              ciphertext: encrypted.ciphertext,
+              clientUpdatedAt: rev,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (innerErr) {
+            if (isOfflineFirestoreError(innerErr)) {
+              setStatus('offline');
+              return;
+            }
+            handleFirestoreError(innerErr, OperationType.WRITE, groupPath);
+          }
+        }
+        nextGroupRevs[item.safeId] = rev;
+        remoteGroupSigsRef.current.set(item.safeId, item.sig);
+        remoteGroupsCacheRef.current.set(item.safeId, item.group);
+      }
+
+      // 4. Delete removed groups
+      for (const remoteId of groupIdsToDelete) {
+        const groupRef = doc(db, 'syncVaults', creds.vaultId, 'groups', remoteId);
+        try {
+          await deleteDoc(groupRef);
+        } catch (err) {
+          if (isOfflineFirestoreError(err)) {
+            setStatus('offline');
+            return;
+          }
+        }
+        delete nextGroupRevs[remoteId];
+        remoteGroupSigsRef.current.delete(remoteId);
+        remoteGroupsCacheRef.current.delete(remoteId);
+      }
+
+      // 5. Update parent vault document with encrypted profile + revision maps
+      const encryptedProfile = await encryptJsonPayload(
+        creds.aesKey,
+        serializeProfileForEncryption(curProgress, curDeleted),
+      );
+
+      const vaultPath = `syncVaults/${creds.vaultId}`;
+      const vaultRef = doc(db, 'syncVaults', creds.vaultId);
+      try {
+        await updateDoc(vaultRef, {
+          profileIv: encryptedProfile.iv,
+          profileCiphertext: encryptedProfile.ciphertext,
+          listRevisions: nextListRevs,
+          groupRevisions: nextGroupRevs,
+          clientUpdatedAt: now,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        if (isOfflineFirestoreError(err)) {
+          setStatus('offline');
+          return;
+        }
+        handleFirestoreError(err, OperationType.UPDATE, vaultPath);
+      }
+
+      lastProfileSigRef.current = nextProfileSig;
+      lastProfileCipherRef.current = encryptedProfile.ciphertext;
+      remoteListRevsRef.current = nextListRevs;
+      remoteGroupRevsRef.current = nextGroupRevs;
+
+      setLastSyncedAt(Date.now());
+      setStatus('synced');
+      setErrorMessage(null);
+    } catch (err) {
+      setStatus('error');
+      setErrorMessage(
+        err instanceof Error
+          ? 'Erreur lors de la synchronisation cloud chiffrée.'
+          : 'Erreur de synchronisation.',
+      );
+    } finally {
+      isPushingRef.current = false;
+    }
+  }, []);
+
+  // Bootstrap & maintain real-time listener whenever syncKey changes
+  useEffect(() => {
+    let unsubVault: (() => void) | null = null;
+    let cancelled = false;
+
+    const resetTracking = () => {
+      unsubVault?.();
+      unsubVault = null;
+      credsRef.current = null;
+      readyForWritesRef.current = false;
+      lastProfileSigRef.current = '';
+      lastProfileCipherRef.current = '';
+      remoteListSigsRef.current = new Map();
+      remoteListRevsRef.current = {};
+      remoteListsCacheRef.current = new Map();
+      remoteGroupSigsRef.current = new Map();
+      remoteGroupRevsRef.current = {};
+      remoteGroupsCacheRef.current = new Map();
+    };
+
+    if (!syncKey) {
+      resetTracking();
+      setStatus('disconnected');
+      setErrorMessage(null);
+      return;
+    }
+
+    const bootstrapVault = async () => {
+      resetTracking();
+      setStatus('syncing');
+      setErrorMessage(null);
+
+      try {
+        const creds = await deriveVaultCredentials(syncKey);
+        if (cancelled) return;
+        credsRef.current = creds;
+
+        const vaultPath = `syncVaults/${creds.vaultId}`;
+        const vaultRef = doc(db, 'syncVaults', creds.vaultId);
+
+        let vaultSnap;
+        try {
+          vaultSnap = await getDoc(vaultRef);
+        } catch (err) {
+          if (isOfflineFirestoreError(err)) {
+            setStatus('offline');
+            return;
+          }
+          handleFirestoreError(err, OperationType.GET, vaultPath);
         }
 
         if (cancelled) return;
@@ -374,32 +591,63 @@ export function useCloudSync({
           deletedListIds: curDeleted,
         } = localRef.current;
 
-        if (!userSnap.exists()) {
-          // First-time cloud setup: create parent user doc first (Master Gate)
+        if (!vaultSnap.exists()) {
+          // First-time vault creation: create parent vault doc first (Master Gate),
+          // then upload encrypted lists & groups, then update revision maps.
+          const now = Date.now();
+          const encryptedProfile = await encryptJsonPayload(
+            creds.aesKey,
+            serializeProfileForEncryption(curProgress, curDeleted),
+          );
+
           try {
-            await setDoc(
-              userDocRef,
-              buildUserProfileCreatePayload(uid, curProgress, curDeleted),
-            );
+            await setDoc(vaultRef, {
+              vaultId: creds.vaultId,
+              writeProof: creds.writeProof,
+              version: 1,
+              profileIv: encryptedProfile.iv,
+              profileCiphertext: encryptedProfile.ciphertext,
+              listRevisions: {},
+              groupRevisions: {},
+              clientUpdatedAt: now,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
           } catch (err) {
             if (isOfflineFirestoreError(err)) {
               setStatus('offline');
               return;
             }
-            handleFirestoreError(err, OperationType.CREATE, userPath);
+            handleFirestoreError(err, OperationType.CREATE, vaultPath);
           }
-          lastProfileSigRef.current = profileSignature(curProgress, curDeleted);
 
-          // Upload local lists
-          for (const list of curLists) {
+          if (cancelled) return;
+
+          const initialListRevs: Record<string, number> = {};
+          for (const list of curLists.slice(0, 100)) {
             const safeId = sanitizeFirestoreId(list.id, 'list');
-            const listPath = `users/${uid}/lists/${safeId}`;
+            const encryptedList = await encryptJsonPayload(
+              creds.aesKey,
+              serializeListForEncryption(list),
+            );
+            const listPath = `syncVaults/${creds.vaultId}/lists/${safeId}`;
             try {
               await setDoc(
-                doc(db, 'users', uid, 'lists', safeId),
-                buildVocabListCreatePayload(uid, list),
+                doc(db, 'syncVaults', creds.vaultId, 'lists', safeId),
+                {
+                  id: safeId,
+                  vaultId: creds.vaultId,
+                  writeProof: creds.writeProof,
+                  iv: encryptedList.iv,
+                  ciphertext: encryptedList.ciphertext,
+                  clientUpdatedAt: now,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
               );
+              initialListRevs[safeId] = now;
               remoteListSigsRef.current.set(safeId, listSignature(list));
+              remoteListsCacheRef.current.set(safeId, list);
             } catch (err) {
               if (isOfflineFirestoreError(err)) {
                 setStatus('offline');
@@ -409,17 +657,32 @@ export function useCloudSync({
             }
           }
 
-          // Upload local groups
-          for (const group of curGroups) {
+          const initialGroupRevs: Record<string, number> = {};
+          for (const group of curGroups.slice(0, 50)) {
             if (group.listIds.length === 0) continue;
             const safeId = sanitizeFirestoreId(group.id, 'group');
-            const groupPath = `users/${uid}/groups/${safeId}`;
+            const encryptedGroup = await encryptJsonPayload(
+              creds.aesKey,
+              serializeGroupForEncryption(group),
+            );
+            const groupPath = `syncVaults/${creds.vaultId}/groups/${safeId}`;
             try {
               await setDoc(
-                doc(db, 'users', uid, 'groups', safeId),
-                buildVocabGroupCreatePayload(uid, group),
+                doc(db, 'syncVaults', creds.vaultId, 'groups', safeId),
+                {
+                  id: safeId,
+                  vaultId: creds.vaultId,
+                  writeProof: creds.writeProof,
+                  iv: encryptedGroup.iv,
+                  ciphertext: encryptedGroup.ciphertext,
+                  clientUpdatedAt: now,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
               );
+              initialGroupRevs[safeId] = now;
               remoteGroupSigsRef.current.set(safeId, groupSignature(group));
+              remoteGroupsCacheRef.current.set(safeId, group);
             } catch (err) {
               if (isOfflineFirestoreError(err)) {
                 setStatus('offline');
@@ -428,64 +691,126 @@ export function useCloudSync({
               handleFirestoreError(err, OperationType.CREATE, groupPath);
             }
           }
-        } else {
-          // Existing cloud account: fetch lists & groups and merge safely
-          const listsQuery = query(
-            collection(db, 'users', uid, 'lists'),
-            where('ownerId', '==', uid),
-          );
-          const groupsQuery = query(
-            collection(db, 'users', uid, 'groups'),
-            where('ownerId', '==', uid),
-          );
 
-          let listsSnap;
-          let groupsSnap;
-          try {
-            [listsSnap, groupsSnap] = await Promise.all([
-              getDocs(listsQuery),
-              getDocs(groupsQuery),
-            ]);
-          } catch (err) {
-            if (isOfflineFirestoreError(err)) {
-              setStatus('offline');
-              return;
+          if (
+            Object.keys(initialListRevs).length > 0 ||
+            Object.keys(initialGroupRevs).length > 0
+          ) {
+            try {
+              await updateDoc(vaultRef, {
+                profileIv: encryptedProfile.iv,
+                profileCiphertext: encryptedProfile.ciphertext,
+                listRevisions: initialListRevs,
+                groupRevisions: initialGroupRevs,
+                clientUpdatedAt: Date.now(),
+                updatedAt: serverTimestamp(),
+              });
+            } catch (err) {
+              if (isOfflineFirestoreError(err)) {
+                setStatus('offline');
+                return;
+              }
+              handleFirestoreError(err, OperationType.UPDATE, vaultPath);
             }
-            handleFirestoreError(
-              err,
-              OperationType.LIST,
-              `users/${uid}/lists`,
-            );
           }
 
+          lastProfileSigRef.current = profileSignature(curProgress, curDeleted);
+          lastProfileCipherRef.current = encryptedProfile.ciphertext;
+          remoteListRevsRef.current = initialListRevs;
+          remoteGroupRevsRef.current = initialGroupRevs;
+        } else {
+          // Existing vault found: decrypt profile + lists + groups and merge safely!
+          const vData = vaultSnap.data() as Record<string, unknown>;
+          const remoteProfileRaw = await decryptJsonPayload<
+            Record<string, unknown>
+          >(
+            creds.aesKey,
+            String(vData.profileIv || ''),
+            String(vData.profileCiphertext || ''),
+          );
           if (cancelled) return;
 
           const parsedProfile = parseRemoteProfile(
-            userSnap.data() as Record<string, unknown>,
+            remoteProfileRaw,
             curProgress,
           );
           const mergedDeleted = Array.from(
             new Set([...curDeleted, ...parsedProfile.deletedListIds]),
           ).slice(0, 200);
           const deletedSet = new Set(mergedDeleted);
-
           const mergedProgress = mergeUserProgress(
             curProgress,
             parsedProfile.progress,
           );
 
-          // Merge remote & local lists
-          const remoteListsMap = new Map<string, VocabList>();
-          for (const docSnap of listsSnap.docs) {
-            const parsed = parseRemoteVocabList(
-              docSnap.data() as Record<string, unknown>,
-            );
-            if (parsed) {
-              remoteListsMap.set(parsed.id, parsed);
-              remoteListSigsRef.current.set(parsed.id, listSignature(parsed));
-            }
-          }
+          const remoteListRevs = parseRevisionMap(vData.listRevisions);
+          const remoteGroupRevs = parseRevisionMap(vData.groupRevisions);
 
+          // Fetch & decrypt all remote lists listed in listRevisions
+          const remoteListsMap = new Map<string, VocabList>();
+          await Promise.all(
+            Object.keys(remoteListRevs).map(async (listId) => {
+              try {
+                const snap = await getDoc(
+                  doc(db, 'syncVaults', creds.vaultId, 'lists', listId),
+                );
+                if (!snap.exists()) return;
+                const ld = snap.data() as Record<string, unknown>;
+                const decrypted = await decryptJsonPayload<
+                  Record<string, unknown>
+                >(creds.aesKey, String(ld.iv || ''), String(ld.ciphertext || ''));
+                const parsed = parseRemoteVocabList(decrypted);
+                if (parsed) {
+                  remoteListsMap.set(parsed.id, parsed);
+                  remoteListSigsRef.current.set(
+                    sanitizeFirestoreId(parsed.id, 'list'),
+                    listSignature(parsed),
+                  );
+                  remoteListsCacheRef.current.set(
+                    sanitizeFirestoreId(parsed.id, 'list'),
+                    parsed,
+                  );
+                }
+              } catch (e) {
+                console.warn('Skipping unreadable encrypted list:', listId, e);
+              }
+            }),
+          );
+
+          // Fetch & decrypt all remote groups listed in groupRevisions
+          const remoteGroupsMap = new Map<string, VocabListGroup>();
+          await Promise.all(
+            Object.keys(remoteGroupRevs).map(async (groupId) => {
+              try {
+                const snap = await getDoc(
+                  doc(db, 'syncVaults', creds.vaultId, 'groups', groupId),
+                );
+                if (!snap.exists()) return;
+                const gd = snap.data() as Record<string, unknown>;
+                const decrypted = await decryptJsonPayload<
+                  Record<string, unknown>
+                >(creds.aesKey, String(gd.iv || ''), String(gd.ciphertext || ''));
+                const parsed = parseRemoteVocabGroup(decrypted);
+                if (parsed) {
+                  remoteGroupsMap.set(parsed.id, parsed);
+                  remoteGroupSigsRef.current.set(
+                    sanitizeFirestoreId(parsed.id, 'group'),
+                    groupSignature(parsed),
+                  );
+                  remoteGroupsCacheRef.current.set(
+                    sanitizeFirestoreId(parsed.id, 'group'),
+                    parsed,
+                  );
+                }
+              } catch (e) {
+                console.warn('Skipping unreadable encrypted group:', groupId, e);
+              }
+            }),
+          );
+
+          if (cancelled) return;
+
+          // Merge lists safely without dropping either device's progress
           const mergedListsMap = new Map<string, VocabList>(remoteListsMap);
           for (const localList of curLists) {
             if (deletedSet.has(localList.id)) continue;
@@ -499,20 +824,9 @@ export function useCloudSync({
               mergedListsMap.set(localList.id, localList);
             }
           }
+          const mergedLists = sortSyncedLists(Array.from(mergedListsMap.values()));
 
-          const mergedLists = Array.from(mergedListsMap.values());
-
-          // Merge remote & local groups
-          const remoteGroupsMap = new Map<string, VocabListGroup>();
-          for (const docSnap of groupsSnap.docs) {
-            const parsed = parseRemoteVocabGroup(
-              docSnap.data() as Record<string, unknown>,
-            );
-            if (parsed) {
-              remoteGroupsMap.set(parsed.id, parsed);
-              remoteGroupSigsRef.current.set(parsed.id, groupSignature(parsed));
-            }
-          }
+          // Merge groups safely
           const mergedGroupsMap = new Map<string, VocabListGroup>(
             remoteGroupsMap,
           );
@@ -521,13 +835,18 @@ export function useCloudSync({
               mergedGroupsMap.set(localGroup.id, localGroup);
             }
           }
-          const mergedGroups = Array.from(mergedGroupsMap.values());
+          const mergedGroups = Array.from(mergedGroupsMap.values()).sort(
+            (a, b) => b.createdAt - a.createdAt,
+          );
 
           // Record remote baseline before applying merged state
           lastProfileSigRef.current = profileSignature(
             parsedProfile.progress,
             parsedProfile.deletedListIds,
           );
+          lastProfileCipherRef.current = String(vData.profileCiphertext || '');
+          remoteListRevsRef.current = remoteListRevs;
+          remoteGroupRevsRef.current = remoteGroupRevs;
 
           applyRemoteRef.current({
             progress: mergedProgress,
@@ -536,86 +855,15 @@ export function useCloudSync({
             deletedListIds: mergedDeleted,
           });
 
-          // Persist any merged improvements back to cloud
-          const mergedProfileSig = profileSignature(
-            mergedProgress,
-            mergedDeleted,
-          );
-          if (mergedProfileSig !== lastProfileSigRef.current) {
-            try {
-              await updateDoc(
-                userDocRef,
-                buildUserProfileUpdatePayload(mergedProgress, mergedDeleted),
-              );
-              lastProfileSigRef.current = mergedProfileSig;
-            } catch (err) {
-              if (!isOfflineFirestoreError(err)) {
-                handleFirestoreError(err, OperationType.UPDATE, userPath);
-              }
-            }
-          }
-
-          for (const list of mergedLists) {
-            const safeId = sanitizeFirestoreId(list.id, 'list');
-            const sig = listSignature(list);
-            const prevSig = remoteListSigsRef.current.get(safeId);
-            if (!prevSig) {
-              try {
-                await setDoc(
-                  doc(db, 'users', uid, 'lists', safeId),
-                  buildVocabListCreatePayload(uid, list),
-                );
-                remoteListSigsRef.current.set(safeId, sig);
-              } catch (err) {
-                if (!isOfflineFirestoreError(err)) {
-                  handleFirestoreError(
-                    err,
-                    OperationType.CREATE,
-                    `users/${uid}/lists/${safeId}`,
-                  );
-                }
-              }
-            } else if (prevSig !== sig) {
-              try {
-                await updateDoc(
-                  doc(db, 'users', uid, 'lists', safeId),
-                  buildVocabListUpdatePayload(list),
-                );
-                remoteListSigsRef.current.set(safeId, sig);
-              } catch (err) {
-                if (!isOfflineFirestoreError(err)) {
-                  handleFirestoreError(
-                    err,
-                    OperationType.UPDATE,
-                    `users/${uid}/lists/${safeId}`,
-                  );
-                }
-              }
-            }
-          }
-
-          for (const group of mergedGroups) {
-            if (group.listIds.length === 0) continue;
-            const safeId = sanitizeFirestoreId(group.id, 'group');
-            const sig = groupSignature(group);
-            if (!remoteGroupSigsRef.current.has(safeId)) {
-              try {
-                await setDoc(
-                  doc(db, 'users', uid, 'groups', safeId),
-                  buildVocabGroupCreatePayload(uid, group),
-                );
-                remoteGroupSigsRef.current.set(safeId, sig);
-              } catch (err) {
-                if (!isOfflineFirestoreError(err)) {
-                  handleFirestoreError(
-                    err,
-                    OperationType.CREATE,
-                    `users/${uid}/groups/${safeId}`,
-                  );
-                }
-              }
-            }
-          }
+          // Persist any merged improvements back to vault immediately
+          localRef.current = {
+            lists: mergedLists.length > 0 ? mergedLists : curLists,
+            listGroups: mergedGroups,
+            progress: mergedProgress,
+            deletedListIds: mergedDeleted,
+          };
+          readyForWritesRef.current = true;
+          await pushChangesToVault(false);
         }
 
         if (cancelled) return;
@@ -624,164 +872,208 @@ export function useCloudSync({
         setLastSyncedAt(Date.now());
         setStatus('synced');
 
-        // Real-time listeners for live Android <-> Windows synchronization
-        unsubProfile = onSnapshot(
-          userDocRef,
-          (snap) => {
-            if (!snap.exists() || snap.metadata.hasPendingWrites) return;
-            const parsed = parseRemoteProfile(
-              snap.data() as Record<string, unknown>,
-              localRef.current.progress,
-            );
-            const sig = profileSignature(
-              parsed.progress,
-              parsed.deletedListIds,
-            );
-            if (sig === lastProfileSigRef.current) return;
-            lastProfileSigRef.current = sig;
-            applyRemoteRef.current({
-              progress: parsed.progress,
-              deletedListIds: parsed.deletedListIds,
-            });
-            setLastSyncedAt(Date.now());
-            setStatus('synced');
-          },
-          (err) => {
-            if (isOfflineFirestoreError(err)) {
-              setStatus('offline');
+        // Subscribe to real-time updates on the single parent vault document!
+        unsubVault = onSnapshot(
+          vaultRef,
+          async (snap) => {
+            if (!snap.exists() || snap.metadata.hasPendingWrites || cancelled) {
               return;
             }
-            handleFirestoreError(err, OperationType.GET, userPath);
-          },
-        );
+            const data = snap.data() as Record<string, unknown>;
+            const incomingCipher = String(data.profileCiphertext || '');
+            const incomingIv = String(data.profileIv || '');
+            const incomingListRevs = parseRevisionMap(data.listRevisions);
+            const incomingGroupRevs = parseRevisionMap(data.groupRevisions);
 
-        const listsQueryLive = query(
-          collection(db, 'users', uid, 'lists'),
-          where('ownerId', '==', uid),
-        );
-        unsubLists = onSnapshot(
-          listsQueryLive,
-          (snap) => {
-            if (snap.metadata.hasPendingWrites) return;
-            const nextLists: VocabList[] = [];
-            const nextSigs = new Map<string, string>();
-            let changed = snap.docs.length !== remoteListSigsRef.current.size;
+            let didApplyAnything = false;
 
-            for (const d of snap.docs) {
-              const parsed = parseRemoteVocabList(
-                d.data() as Record<string, unknown>,
-              );
-              if (!parsed) continue;
-              nextLists.push(parsed);
-              const sig = listSignature(parsed);
-              nextSigs.set(parsed.id, sig);
-              if (remoteListSigsRef.current.get(parsed.id) !== sig) {
-                changed = true;
-              }
-            }
-
-            if (!changed) return;
-            remoteListSigsRef.current = nextSigs;
-            if (nextLists.length > 0) {
-              // Keep stable ordering: jp-lecon-* sorted naturally, custom lists first
-              nextLists.sort((a, b) => {
-                const aStarter = a.id.startsWith('jp-lecon-');
-                const bStarter = b.id.startsWith('jp-lecon-');
-                if (aStarter !== bStarter) return aStarter ? 1 : -1;
-                if (aStarter && bStarter) {
-                  return a.id.localeCompare(b.id, undefined, {numeric: true});
+            // 1. Decrypt profile if ciphertext changed
+            if (incomingCipher && incomingCipher !== lastProfileCipherRef.current) {
+              try {
+                const decryptedProfile = await decryptJsonPayload<
+                  Record<string, unknown>
+                >(creds.aesKey, incomingIv, incomingCipher);
+                if (cancelled) return;
+                const parsed = parseRemoteProfile(
+                  decryptedProfile,
+                  localRef.current.progress,
+                );
+                const sig = profileSignature(
+                  parsed.progress,
+                  parsed.deletedListIds,
+                );
+                lastProfileCipherRef.current = incomingCipher;
+                if (sig !== lastProfileSigRef.current) {
+                  lastProfileSigRef.current = sig;
+                  applyRemoteRef.current({
+                    progress: parsed.progress,
+                    deletedListIds: parsed.deletedListIds,
+                  });
+                  didApplyAnything = true;
                 }
-                return b.updatedAt - a.updatedAt;
-              });
-              applyRemoteRef.current({lists: nextLists});
-            }
-            setLastSyncedAt(Date.now());
-            setStatus('synced');
-          },
-          (err) => {
-            if (isOfflineFirestoreError(err)) {
-              setStatus('offline');
-              return;
-            }
-            handleFirestoreError(
-              err,
-              OperationType.LIST,
-              `users/${uid}/lists`,
-            );
-          },
-        );
-
-        const groupsQueryLive = query(
-          collection(db, 'users', uid, 'groups'),
-          where('ownerId', '==', uid),
-        );
-        unsubGroups = onSnapshot(
-          groupsQueryLive,
-          (snap) => {
-            if (snap.metadata.hasPendingWrites) return;
-            const nextGroups: VocabListGroup[] = [];
-            const nextSigs = new Map<string, string>();
-            let changed = snap.docs.length !== remoteGroupSigsRef.current.size;
-
-            for (const d of snap.docs) {
-              const parsed = parseRemoteVocabGroup(
-                d.data() as Record<string, unknown>,
-              );
-              if (!parsed) continue;
-              nextGroups.push(parsed);
-              const sig = groupSignature(parsed);
-              nextSigs.set(parsed.id, sig);
-              if (remoteGroupSigsRef.current.get(parsed.id) !== sig) {
-                changed = true;
+              } catch (e) {
+                console.error('Failed to decrypt remote profile:', e);
               }
             }
 
-            if (!changed) return;
-            remoteGroupSigsRef.current = nextSigs;
-            nextGroups.sort((a, b) => b.createdAt - a.createdAt);
-            applyRemoteRef.current({listGroups: nextGroups});
-            setLastSyncedAt(Date.now());
-            setStatus('synced');
+            // 2. Diff listRevisions and fetch only changed/added lists
+            const changedListIds: string[] = [];
+            const removedListIds: string[] = [];
+            for (const [id, rev] of Object.entries(incomingListRevs)) {
+              if (remoteListRevsRef.current[id] !== rev) {
+                changedListIds.push(id);
+              }
+            }
+            for (const id of Object.keys(remoteListRevsRef.current)) {
+              if (!(id in incomingListRevs)) {
+                removedListIds.push(id);
+              }
+            }
+
+            if (changedListIds.length > 0 || removedListIds.length > 0) {
+              for (const remId of removedListIds) {
+                remoteListsCacheRef.current.delete(remId);
+                remoteListSigsRef.current.delete(remId);
+              }
+              await Promise.all(
+                changedListIds.map(async (listId) => {
+                  try {
+                    const listSnap = await getDoc(
+                      doc(db, 'syncVaults', creds.vaultId, 'lists', listId),
+                    );
+                    if (!listSnap.exists()) return;
+                    const ld = listSnap.data() as Record<string, unknown>;
+                    const decrypted = await decryptJsonPayload<
+                      Record<string, unknown>
+                    >(
+                      creds.aesKey,
+                      String(ld.iv || ''),
+                      String(ld.ciphertext || ''),
+                    );
+                    const parsed = parseRemoteVocabList(decrypted);
+                    if (parsed) {
+                      const safeId = sanitizeFirestoreId(parsed.id, 'list');
+                      remoteListsCacheRef.current.set(safeId, parsed);
+                      remoteListSigsRef.current.set(safeId, listSignature(parsed));
+                    }
+                  } catch (e) {
+                    console.warn('Failed to decrypt remote list:', listId, e);
+                  }
+                }),
+              );
+              if (cancelled) return;
+              remoteListRevsRef.current = incomingListRevs;
+              const nextLists = sortSyncedLists(
+                Array.from(remoteListsCacheRef.current.values()),
+              );
+              if (nextLists.length > 0) {
+                applyRemoteRef.current({lists: nextLists});
+                didApplyAnything = true;
+              }
+            }
+
+            // 3. Diff groupRevisions and fetch only changed/added groups
+            const changedGroupIds: string[] = [];
+            const removedGroupIds: string[] = [];
+            for (const [id, rev] of Object.entries(incomingGroupRevs)) {
+              if (remoteGroupRevsRef.current[id] !== rev) {
+                changedGroupIds.push(id);
+              }
+            }
+            for (const id of Object.keys(remoteGroupRevsRef.current)) {
+              if (!(id in incomingGroupRevs)) {
+                removedGroupIds.push(id);
+              }
+            }
+
+            if (changedGroupIds.length > 0 || removedGroupIds.length > 0) {
+              for (const remId of removedGroupIds) {
+                remoteGroupsCacheRef.current.delete(remId);
+                remoteGroupSigsRef.current.delete(remId);
+              }
+              await Promise.all(
+                changedGroupIds.map(async (groupId) => {
+                  try {
+                    const groupSnap = await getDoc(
+                      doc(db, 'syncVaults', creds.vaultId, 'groups', groupId),
+                    );
+                    if (!groupSnap.exists()) return;
+                    const gd = groupSnap.data() as Record<string, unknown>;
+                    const decrypted = await decryptJsonPayload<
+                      Record<string, unknown>
+                    >(
+                      creds.aesKey,
+                      String(gd.iv || ''),
+                      String(gd.ciphertext || ''),
+                    );
+                    const parsed = parseRemoteVocabGroup(decrypted);
+                    if (parsed) {
+                      const safeId = sanitizeFirestoreId(parsed.id, 'group');
+                      remoteGroupsCacheRef.current.set(safeId, parsed);
+                      remoteGroupSigsRef.current.set(
+                        safeId,
+                        groupSignature(parsed),
+                      );
+                    }
+                  } catch (e) {
+                    console.warn('Failed to decrypt remote group:', groupId, e);
+                  }
+                }),
+              );
+              if (cancelled) return;
+              remoteGroupRevsRef.current = incomingGroupRevs;
+              const nextGroups = Array.from(
+                remoteGroupsCacheRef.current.values(),
+              ).sort((a, b) => b.createdAt - a.createdAt);
+              applyRemoteRef.current({listGroups: nextGroups});
+              didApplyAnything = true;
+            }
+
+            if (didApplyAnything) {
+              setLastSyncedAt(Date.now());
+              setStatus('synced');
+            }
           },
           (err) => {
             if (isOfflineFirestoreError(err)) {
               setStatus('offline');
               return;
             }
-            handleFirestoreError(
-              err,
-              OperationType.LIST,
-              `users/${uid}/groups`,
+            console.error('Vault snapshot error:', err);
+            setStatus('error');
+            setErrorMessage(
+              'Connexion temps réel interrompue. Vérifiez votre accès internet.',
             );
           },
         );
       } catch (err) {
+        if (cancelled) return;
+        console.error('Vault bootstrap error:', err);
         setStatus('error');
         setErrorMessage(
-          err instanceof Error
-            ? 'Impossible de synchroniser vos données pour le moment.'
-            : 'Erreur de synchronisation.',
+          'Impossible de synchroniser avec cette clé pour le moment. Vérifiez votre connexion internet.',
         );
       }
-    });
+    };
+
+    void bootstrapVault();
 
     return () => {
       cancelled = true;
-      cleanupListeners();
-      unsubAuth();
+      resetTracking();
     };
-  }, []);
+  }, [syncKey, pushChangesToVault]);
 
-  // Debounced outgoing sync when local state changes while authenticated
+  // Debounced outgoing sync whenever local progress/lists/groups change
   useEffect(() => {
-    if (!user || !readyForWritesRef.current) return;
+    if (!syncKey || !readyForWritesRef.current) return;
 
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
     }
 
     syncTimerRef.current = window.setTimeout(() => {
-      void pushChangesToCloud(user.uid, false);
+      void pushChangesToVault(false);
     }, 450);
 
     return () => {
@@ -789,106 +1081,73 @@ export function useCloudSync({
         window.clearTimeout(syncTimerRef.current);
       }
     };
-  }, [user, lists, listGroups, progress, deletedListIds, pushChangesToCloud]);
-
-  // Complete any pending redirect auth result if present
-  useEffect(() => {
-    void getRedirectResult(auth).catch((err) => {
-      console.error('Google Sign-In redirect result error:', err);
-    });
-  }, []);
+  }, [syncKey, lists, listGroups, progress, deletedListIds, pushChangesToVault]);
 
   const clearCloudError = useCallback(() => {
     setErrorMessage(null);
   }, []);
 
-  const signInWithGoogle = useCallback(async () => {
-    if (signingIn) return;
+  const createNewSyncKey = useCallback(async (): Promise<string> => {
     setErrorMessage(null);
-    setSigningIn(true);
+    setConnecting(true);
     try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err: unknown) {
-      console.error('Google Sign-In error:', err);
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as {code?: unknown}).code)
-          : '';
-      if (
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request'
-      ) {
-        return;
-      }
-      if (code === 'auth/popup-blocked') {
-        setErrorMessage(
-          'La fenêtre de connexion Google a été bloquée. Autorisez les pop-ups puis réessayez.',
-        );
-        return;
-      }
-      if (code === 'auth/unauthorized-domain') {
-        const host =
-          typeof window !== 'undefined' ? window.location.hostname : 'actuel';
-        setErrorMessage(
-          `Domaine « ${host} » non autorisé par Firebase Auth (${code}). Si vous utilisez une ancienne version de l’application installée (.exe/.apk), regénérez et réinstallez-la pour utiliser le domaine autorisé.`,
-        );
-        return;
-      }
-      if (code === 'auth/operation-not-allowed') {
-        setErrorMessage(
-          'La connexion Google n’est pas activée dans la console Firebase Authentication.',
-        );
-        return;
-      }
-      if (code === 'auth/network-request-failed') {
-        setErrorMessage(
-          'Impossible de joindre Google : vérifiez votre connexion internet ou votre pare-feu.',
-        );
-        return;
-      }
-      if (code === 'auth/web-storage-unsupported') {
-        setErrorMessage(
-          'Le stockage navigateur / cookies tiers est bloqué. Autorisez les cookies pour activer la connexion Google.',
-        );
-        return;
-      }
-      setErrorMessage(
-        code
-          ? `Connexion Google impossible (${code}). Réessayez ou vérifiez les pop-ups et votre connexion.`
-          : 'Connexion Google impossible pour le moment. Vérifiez votre connexion internet.',
-      );
+      const freshKey = generateSecretSyncKey();
+      persistSyncKey(freshKey);
+      setSyncKey(freshKey);
+      return freshKey;
     } finally {
-      setSigningIn(false);
-    }
-  }, [signingIn]);
-
-  const signOutGoogle = useCallback(async () => {
-    setErrorMessage(null);
-    try {
-      await signOut(auth);
-      setStatus('signed-out');
-      setLastSyncedAt(null);
-    } catch {
-      setErrorMessage('Impossible de vous déconnecter.');
+      setConnecting(false);
     }
   }, []);
 
+  const connectWithSyncKey = useCallback(
+    async (rawInput: string): Promise<boolean> => {
+      setErrorMessage(null);
+      const parsed = parseSecretSyncKey(rawInput);
+      if (!parsed) {
+        setErrorMessage(
+          'Clé invalide. Utilisez un QR Code LexiParcours ou une clé au format LEXI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX.',
+        );
+        return false;
+      }
+      setConnecting(true);
+      try {
+        persistSyncKey(parsed);
+        setSyncKey(parsed);
+        return true;
+      } finally {
+        setConnecting(false);
+      }
+    },
+    [],
+  );
+
+  const disconnectSync = useCallback(() => {
+    setErrorMessage(null);
+    persistSyncKey(null);
+    setSyncKey(null);
+    setStatus('disconnected');
+    setLastSyncedAt(null);
+  }, []);
+
   const syncNow = useCallback(async () => {
-    if (!user) return;
-    await pushChangesToCloud(user.uid, true);
-  }, [user, pushChangesToCloud]);
+    if (!syncKey) return;
+    await pushChangesToVault(true);
+  }, [syncKey, pushChangesToVault]);
 
   return {
     cloudSync: {
-      user,
-      authReady,
-      signingIn,
+      connected: Boolean(syncKey),
+      syncKey,
+      shortKeyLabel: syncKey ? maskSecretSyncKey(syncKey) : null,
+      connecting,
       status,
       lastSyncedAt,
       errorMessage,
     } as CloudSyncState,
-    signInWithGoogle,
-    signOutGoogle,
+    createNewSyncKey,
+    connectWithSyncKey,
+    disconnectSync,
     syncNow,
     clearCloudError,
   };

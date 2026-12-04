@@ -1,89 +1,56 @@
 {
   "entities": {
-    "UserProfileSync": {
-      "title": "UserProfileSync",
-      "description": "Synchronized learning progress, character mastery, and user preferences for cross-device sync between Android and Windows.",
+    "EncryptedSyncVault": {
+      "title": "EncryptedSyncVault",
+      "description": "End-to-end encrypted cross-device synchronization vault keyed by a 256-bit SHA-256 hash of the user's secret sync key.",
       "type": "object",
       "properties": {
-        "uid": {
+        "vaultId": {
           "type": "string",
-          "description": "Owner Firebase Auth UID matching the document ID.",
+          "description": "64-character lowercase SHA-256 hex digest derived from the secret sync key, matching the document ID.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "writeProof": {
+          "type": "string",
+          "description": "64-character lowercase SHA-256 hex digest derived independently from the secret sync key to authorize updates and subcollection writes.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "version": {
+          "type": "number",
+          "description": "Vault encryption schema version (currently 1)."
+        },
+        "profileIv": {
+          "type": "string",
+          "description": "Base64-encoded 96-bit AES-GCM initialization vector for profileCiphertext.",
+          "minLength": 12,
+          "maxLength": 64
+        },
+        "profileCiphertext": {
+          "type": "string",
+          "description": "Base64-encoded AES-256-GCM encrypted user learning progress and deleted list tombstones.",
           "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "maxLength": 400000
         },
-        "xp": {
-          "type": "number",
-          "description": "Total accumulated experience points."
-        },
-        "dailyXp": {
-          "type": "number",
-          "description": "Experience points earned on the current study day."
-        },
-        "dailyGoalXp": {
-          "type": "number",
-          "description": "Daily XP target chosen by the learner."
-        },
-        "streakDays": {
-          "type": "number",
-          "description": "Consecutive study days streak."
-        },
-        "lastStudyDate": {
-          "type": "string",
-          "description": "Last study date in YYYY-MM-DD format or empty string.",
-          "maxLength": 32
-        },
-        "theme": {
-          "type": "string",
-          "enum": ["light", "dark"],
-          "description": "Preferred UI color scheme."
-        },
-        "soundEffectsEnabled": {
-          "type": "boolean",
-          "description": "Whether UI sound feedback is enabled."
-        },
-        "speakOnTokenClick": {
-          "type": "boolean",
-          "description": "Whether Japanese words are spoken when clicked in sentence builder."
-        },
-        "readingDisplayMode": {
-          "type": "string",
-          "enum": ["romaji-all", "romaji-kanji", "furigana-kanji", "none"],
-          "description": "Display preference for romaji and furigana reading aids."
-        },
-        "progressiveKanji": {
-          "type": "boolean",
-          "description": "Whether kanji are introduced progressively as characters are mastered."
-        },
-        "completedLevels": {
+        "listRevisions": {
           "type": "object",
-          "description": "Map of completed level IDs to star ratings, best scores, and completion counts."
+          "description": "Bounded map (max 100 entries) of vocabulary list IDs to revision timestamps for change detection without collection listing."
         },
-        "characterMastery": {
+        "groupRevisions": {
           "type": "object",
-          "description": "Map of Hiragana, Katakana, and Kanji IDs to mastery statistics."
+          "description": "Bounded map (max 50 entries) of vocabulary group IDs to revision timestamps for change detection without collection listing."
         },
-        "totalExercisesCompleted": {
+        "clientUpdatedAt": {
           "type": "number",
-          "description": "Total number of completed exercises."
-        },
-        "activeListId": {
-          "type": "string",
-          "description": "Currently selected vocabulary list or group ID.",
-          "maxLength": 128
-        },
-        "deletedListIds": {
-          "type": "array",
-          "description": "Bounded list of starter or custom list IDs explicitly deleted by the user."
-        },
-        "notifications": {
-          "type": "object",
-          "description": "Daily reminder notification preferences."
+          "description": "Client epoch ms timestamp of the latest sync write."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when the user sync profile was created."
+          "description": "Server timestamp when the sync vault was created."
         },
         "updatedAt": {
           "type": "string",
@@ -92,168 +59,159 @@
         }
       },
       "required": [
-        "uid",
-        "xp",
-        "dailyXp",
-        "dailyGoalXp",
-        "streakDays",
-        "lastStudyDate",
-        "theme",
-        "soundEffectsEnabled",
-        "speakOnTokenClick",
-        "readingDisplayMode",
-        "progressiveKanji",
-        "completedLevels",
-        "characterMastery",
-        "totalExercisesCompleted",
-        "activeListId",
-        "deletedListIds",
-        "notifications",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "VocabListSync": {
-      "title": "VocabListSync",
-      "description": "A synchronized vocabulary list with its words and SM-2 spaced repetition state.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique list identifier matching the document ID.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "ownerId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "name": {
-          "type": "string",
-          "description": "Display name of the vocabulary list.",
-          "minLength": 1,
-          "maxLength": 160
-        },
-        "description": {
-          "type": "string",
-          "description": "Optional list description.",
-          "maxLength": 500
-        },
-        "sourceLang": {
-          "type": "string",
-          "description": "BCP-47 source language code.",
-          "minLength": 2,
-          "maxLength": 16
-        },
-        "targetLang": {
-          "type": "string",
-          "description": "BCP-47 target language code.",
-          "minLength": 2,
-          "maxLength": 16
-        },
-        "words": {
-          "type": "array",
-          "description": "Bounded array of vocabulary word entries and SM-2 mastery fields (max 600)."
-        },
-        "clientUpdatedAt": {
-          "type": "number",
-          "description": "Client epoch ms timestamp of last modification."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of document creation."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of last document update."
-        }
-      },
-      "required": [
-        "id",
-        "ownerId",
-        "name",
-        "description",
-        "sourceLang",
-        "targetLang",
-        "words",
+        "vaultId",
+        "writeProof",
+        "version",
+        "profileIv",
+        "profileCiphertext",
+        "listRevisions",
+        "groupRevisions",
         "clientUpdatedAt",
         "createdAt",
         "updatedAt"
       ]
     },
-    "VocabListGroupSync": {
-      "title": "VocabListGroupSync",
-      "description": "A synchronized merged group of vocabulary lists.",
+    "EncryptedVocabListDoc": {
+      "title": "EncryptedVocabListDoc",
+      "description": "End-to-end encrypted vocabulary list document stored inside a sync vault.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "Unique group identifier matching the document ID.",
+          "description": "Sanitized vocabulary list identifier matching the document ID.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "ownerId": {
+        "vaultId": {
           "type": "string",
-          "description": "Owner Firebase Auth UID.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "description": "Parent vault 64-char SHA-256 hex ID.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
         },
-        "name": {
+        "writeProof": {
           "type": "string",
-          "description": "Display name of the merged list group.",
+          "description": "Parent vault writeProof hash authorizing this subcollection write.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "iv": {
+          "type": "string",
+          "description": "Base64-encoded 96-bit AES-GCM initialization vector.",
+          "minLength": 12,
+          "maxLength": 64
+        },
+        "ciphertext": {
+          "type": "string",
+          "description": "Base64-encoded AES-256-GCM encrypted VocabList payload.",
           "minLength": 1,
-          "maxLength": 160
+          "maxLength": 600000
         },
-        "listIds": {
-          "type": "array",
-          "description": "Bounded array of member list IDs (1..50)."
-        },
-        "clientCreatedAt": {
+        "clientUpdatedAt": {
           "type": "number",
-          "description": "Client epoch ms timestamp of group creation."
+          "description": "Client epoch ms timestamp of list update."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of document creation."
+          "description": "Server timestamp of creation."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of last document update."
+          "description": "Server timestamp of last update."
         }
       },
       "required": [
         "id",
-        "ownerId",
-        "name",
-        "listIds",
-        "clientCreatedAt",
+        "vaultId",
+        "writeProof",
+        "iv",
+        "ciphertext",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EncryptedVocabGroupDoc": {
+      "title": "EncryptedVocabGroupDoc",
+      "description": "End-to-end encrypted merged vocabulary group document stored inside a sync vault.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Sanitized vocabulary group identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vaultId": {
+          "type": "string",
+          "description": "Parent vault 64-char SHA-256 hex ID.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "writeProof": {
+          "type": "string",
+          "description": "Parent vault writeProof hash authorizing this subcollection write.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "iv": {
+          "type": "string",
+          "description": "Base64-encoded 96-bit AES-GCM initialization vector.",
+          "minLength": 12,
+          "maxLength": 64
+        },
+        "ciphertext": {
+          "type": "string",
+          "description": "Base64-encoded AES-256-GCM encrypted VocabListGroup payload.",
+          "minLength": 1,
+          "maxLength": 100000
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client epoch ms timestamp of group update."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "id",
+        "vaultId",
+        "writeProof",
+        "iv",
+        "ciphertext",
+        "clientUpdatedAt",
         "createdAt",
         "updatedAt"
       ]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfileSync" },
-      "description": "Owner-isolated learning progress, mastery stats, and app settings for each authenticated user."
+    "/syncVaults/{vaultId}": {
+      "schema": { "$ref": "#/entities/EncryptedSyncVault" },
+      "description": "End-to-end encrypted secret-key sync vault storing encrypted profile progress and subcollection revision maps."
     },
-    "/users/{userId}/lists/{listId}": {
-      "schema": { "$ref": "#/entities/VocabListSync" },
-      "description": "Owner-isolated vocabulary lists and SM-2 flashcard states synchronized across Android and Windows."
+    "/syncVaults/{vaultId}/lists/{listId}": {
+      "schema": { "$ref": "#/entities/EncryptedVocabListDoc" },
+      "description": "End-to-end encrypted vocabulary list documents inside a sync vault."
     },
-    "/users/{userId}/groups/{groupId}": {
-      "schema": { "$ref": "#/entities/VocabListGroupSync" },
-      "description": "Owner-isolated merged vocabulary list groups."
+    "/syncVaults/{vaultId}/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/EncryptedVocabGroupDoc" },
+      "description": "End-to-end encrypted merged vocabulary list group documents inside a sync vault."
     }
   }
 }

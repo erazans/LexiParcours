@@ -45,9 +45,38 @@ const stylesV28Xml = `<?xml version="1.0" encoding="utf-8"?>
 fs.writeFileSync(path.join(valuesV28Dir, 'styles.xml'), stylesV28Xml, 'utf8');
 console.log('Wrote android/app/src/main/res/values-v28/styles.xml');
 
-// 2. Patch MainActivity.java for:
+// 2. Patch AndroidManifest.xml to declare CAMERA & RECORD_AUDIO permissions (for QR code sync & speech)
+const manifestPath = path.join(androidRoot, 'app/src/main/AndroidManifest.xml');
+if (fs.existsSync(manifestPath)) {
+  let manifest = fs.readFileSync(manifestPath, 'utf8');
+  let changed = false;
+
+  if (!manifest.includes('android.permission.CAMERA')) {
+    manifest = manifest.replace(
+      /<application/,
+      '    <uses-permission android:name="android.permission.CAMERA" />\n' +
+        '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n\n    <application',
+    );
+    changed = true;
+  }
+
+  if (!manifest.includes('android.permission.RECORD_AUDIO')) {
+    manifest = manifest.replace(
+      /<application/,
+      '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n\n    <application',
+    );
+    changed = true;
+  }
+
+  if (changed) {
+    fs.writeFileSync(manifestPath, manifest, 'utf8');
+    console.log('Patched android/app/src/main/AndroidManifest.xml with CAMERA & RECORD_AUDIO permissions');
+  }
+}
+
+// 3. Patch MainActivity.java for:
 //    - Solid pure-black notification/status bar + camera notch/punch-hole insets protection
-//    - In-app WebView popup handler so Firebase Google signInWithPopup retains window.opener
+//    - Runtime CAMERA & RECORD_AUDIO WebView permission granting (for live QR Code sync scanner)
 const mainActivityPath = path.join(
   androidRoot,
   'app/src/main/java/com/lexiparcours/app/MainActivity.java',
@@ -56,35 +85,28 @@ fs.mkdirSync(path.dirname(mainActivityPath), {recursive: true});
 
 const mainActivityJava = `package com.lexiparcours.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
-import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Message;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.webkit.CookieManager;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
+import android.webkit.PermissionRequest;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class MainActivity extends BridgeActivity {
 
-    private static final String CLEAN_MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
-                    + "(KHTML, like Gecko) Chrome/128.0.6613.127 Mobile Safari/537.36";
-
-    private WebView popupWebView;
+    private static final int MEDIA_PERMISSION_REQUEST_CODE = 1004;
+    private PermissionRequest pendingPermissionRequest;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -93,7 +115,7 @@ public class MainActivity extends BridgeActivity {
 
         configureSystemBarsAndCutout();
         applySafeAreaInsets();
-        configureGoogleSignInPopups();
+        configureWebViewPermissions();
     }
 
     private void configureSystemBarsAndCutout() {
@@ -149,128 +171,63 @@ public class MainActivity extends BridgeActivity {
         content.requestApplyInsets();
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private void configureGoogleSignInPopups() {
+    private void configureWebViewPermissions() {
         if (getBridge() == null || getBridge().getWebView() == null) return;
         WebView mainWebView = getBridge().getWebView();
         mainWebView.setBackgroundColor(Color.parseColor("#020617"));
 
-        WebSettings settings = mainWebView.getSettings();
-        settings.setSupportMultipleWindows(true);
-        settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setUserAgentString(CLEAN_MOBILE_UA);
-
-        CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            cm.setAcceptThirdPartyCookies(mainWebView, true);
-        }
-
         mainWebView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
             @Override
-            public boolean onCreateWindow(
-                    WebView view,
-                    boolean isDialog,
-                    boolean isUserGesture,
-                    Message resultMsg) {
-                closePopupWebView();
-
-                ViewGroup container = findViewById(android.R.id.content);
-                if (container == null) return false;
-
-                popupWebView = new WebView(MainActivity.this);
-                popupWebView.setBackgroundColor(Color.parseColor("#020617"));
-
-                WebSettings pSettings = popupWebView.getSettings();
-                pSettings.setJavaScriptEnabled(true);
-                pSettings.setDomStorageEnabled(true);
-                pSettings.setDatabaseEnabled(true);
-                pSettings.setJavaScriptCanOpenWindowsAutomatically(true);
-                pSettings.setSupportMultipleWindows(true);
-                pSettings.setUserAgentString(CLEAN_MOBILE_UA);
-
-                CookieManager pcm = CookieManager.getInstance();
-                pcm.setAcceptCookie(true);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    pcm.setAcceptThirdPartyCookies(popupWebView, true);
+            public void onPermissionRequest(final PermissionRequest request) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    List<String> needed = new ArrayList<>();
+                    for (String res : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)
+                                && checkSelfPermission(Manifest.permission.CAMERA)
+                                        != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(Manifest.permission.CAMERA);
+                        }
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)
+                                && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                                        != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(Manifest.permission.RECORD_AUDIO);
+                        }
+                    }
+                    if (!needed.isEmpty()) {
+                        pendingPermissionRequest = request;
+                        requestPermissions(
+                                needed.toArray(new String[0]),
+                                MEDIA_PERMISSION_REQUEST_CODE);
+                        return;
+                    }
                 }
-
-                popupWebView.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                        if (url == null) return false;
-                        Uri uri = Uri.parse(url);
-                        String host = uri.getHost();
-                        if (host != null && (host.endsWith("google.com")
-                                || host.endsWith("googleapis.com")
-                                || host.endsWith("googleusercontent.com")
-                                || host.endsWith("gstatic.com")
-                                || host.endsWith("firebaseapp.com")
-                                || host.endsWith("web.app"))) {
-                            return false;
-                        }
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                        } catch (Exception ignored) {
-                        }
-                        return true;
-                    }
-                });
-
-                popupWebView.setWebChromeClient(new WebChromeClient() {
-                    @Override
-                    public void onCloseWindow(WebView window) {
-                        closePopupWebView();
-                    }
-                });
-
-                container.addView(
-                        popupWebView,
-                        new FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT));
-
-                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
-                transport.setWebView(popupWebView);
-                resultMsg.sendToTarget();
-                return true;
-            }
-
-            @Override
-            public void onCloseWindow(WebView window) {
-                closePopupWebView();
+                request.grant(request.getResources());
             }
         });
     }
 
-    private void closePopupWebView() {
-        if (popupWebView != null) {
-            ViewGroup container = findViewById(android.R.id.content);
-            if (container != null) {
-                container.removeView(popupWebView);
-            }
-            popupWebView.destroy();
-            popupWebView = null;
-        }
-    }
-
     @Override
-    public void onBackPressed() {
-        if (popupWebView != null) {
-            if (popupWebView.canGoBack()) {
-                popupWebView.goBack();
-            } else {
-                closePopupWebView();
+    public void onRequestPermissionsResult(
+            int requestCode,
+            String[] permissions,
+            int[] grantResults) {
+        if (requestCode == MEDIA_PERMISSION_REQUEST_CODE && pendingPermissionRequest != null) {
+            boolean allGranted = grantResults.length > 0;
+            for (int result : grantResults) {
+                if (result != PackageManager.PERMISSION_GRANTED) {
+                    allGranted = false;
+                    break;
+                }
             }
+            if (allGranted) {
+                pendingPermissionRequest.grant(pendingPermissionRequest.getResources());
+            } else {
+                pendingPermissionRequest.deny();
+            }
+            pendingPermissionRequest = null;
             return;
         }
-        super.onBackPressed();
-    }
-
-    @Override
-    public void onDestroy() {
-        closePopupWebView();
-        super.onDestroy();
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 }
 `;

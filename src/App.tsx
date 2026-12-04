@@ -248,25 +248,19 @@ export default function App() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                if (store.cloudSync.user) {
-                  setActiveTab('settings');
-                } else {
-                  void store.signInWithGoogle();
-                }
-              }}
+              onClick={() => setActiveTab('settings')}
               aria-label={
-                store.cloudSync.user
-                  ? 'Synchronisation cloud active'
-                  : 'Se connecter pour synchroniser Android et Windows'
+                store.cloudSync.connected
+                  ? 'Synchronisation cloud chiffrée active'
+                  : 'Configurer la synchronisation par clé secrète et QR Code'
               }
               className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
-                store.cloudSync.user
+                store.cloudSync.connected
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400'
                   : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
               }`}
             >
-              {store.cloudSync.user ? (
+              {store.cloudSync.connected ? (
                 <Cloud className="h-4 w-4" />
               ) : (
                 <CloudOff className="h-4 w-4" />
@@ -344,7 +338,7 @@ export default function App() {
           </div>
 
           <div className="mt-8 space-y-2.5 border-t border-slate-100 pt-5 dark:border-slate-800">
-            {store.cloudSync.user ? (
+            {store.cloudSync.connected ? (
               <button
                 type="button"
                 onClick={() => setActiveTab('settings')}
@@ -353,9 +347,7 @@ export default function App() {
                 <Cloud className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-semibold text-emerald-900 dark:text-emerald-200">
-                    {store.cloudSync.user.displayName ||
-                      store.cloudSync.user.email ||
-                      'Compte synchronisé'}
+                    {store.cloudSync.shortKeyLabel || 'Synchro chiffrée'}
                   </div>
                   <div className="truncate text-[11px] text-emerald-700 dark:text-emerald-400">
                     {store.cloudSync.status === 'syncing'
@@ -369,16 +361,11 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                disabled={store.cloudSync.signingIn}
-                onClick={() => void store.signInWithGoogle()}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                onClick={() => setActiveTab('settings')}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
               >
                 <Cloud className="h-4 w-4 shrink-0" />
-                <span>
-                  {store.cloudSync.signingIn
-                    ? 'Connexion Google…'
-                    : 'Sync Google (PC/Mobile)'}
-                </span>
+                <span>Sync Clé / QR Code</span>
               </button>
             )}
             <button
@@ -501,8 +488,9 @@ export default function App() {
               progress={store.progress}
               dueFlashcardsCount={store.dueFlashcardsCount}
               cloudSync={store.cloudSync}
-              onSignInWithGoogle={store.signInWithGoogle}
-              onSignOutGoogle={store.signOutGoogle}
+              onCreateNewSyncKey={store.createNewSyncKey}
+              onConnectWithSyncKey={store.connectWithSyncKey}
+              onDisconnectSync={store.disconnectSync}
               onSyncNow={store.syncNow}
               onUpdateNotifications={store.updateNotificationSettings}
               onPushNotification={store.pushNotification}

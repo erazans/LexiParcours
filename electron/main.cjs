@@ -76,12 +76,18 @@ function registerAppProtocol(distDir) {
     try {
       urlObj = new URL(request.url);
     } catch {
-      return net.fetch(request, {bypassCustomProtocolHandlers: true});
+      return net.fetch(request, {
+        bypassCustomProtocolHandlers: true,
+        redirect: 'manual',
+      });
     }
 
     // Intercept ONLY the local LexiParcours authorized domain (excluding Firebase /__/ routes)
     if (urlObj.hostname !== APP_HOST || urlObj.pathname.startsWith('/__/')) {
-      return net.fetch(request, {bypassCustomProtocolHandlers: true});
+      return net.fetch(request, {
+        bypassCustomProtocolHandlers: true,
+        redirect: 'manual',
+      });
     }
 
     if (urlObj.pathname === '/api/tts') {
@@ -177,9 +183,47 @@ async function createWindow() {
 }
 
 app.whenReady().then(() => {
-  // Match dark mode default on native titlebar and strip Electron token for Google OAuth
+  // Match dark mode default on native titlebar and present a clean Chrome UA for Google OAuth
   nativeTheme.themeSource = 'dark';
-  app.userAgentFallback = app.userAgentFallback.replace(/Electron\/[^\s]+\s*/g, '');
+  const chromeVersion = process.versions.chrome || '134.0.0.0';
+  const cleanUserAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
+  app.userAgentFallback = cleanUserAgent;
+  session.defaultSession.setUserAgent(cleanUserAgent);
+
+  // Allow camera/microphone permissions on the app origin (QR Code scanner & speech)
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    try {
+      const currentUrl = new URL(webContents.getURL());
+      if (
+        currentUrl.hostname === APP_HOST &&
+        (permission === 'media' || permission === 'clipboard-read' || permission === 'notifications')
+      ) {
+        callback(true);
+        return;
+      }
+    } catch {
+      // ignore malformed URL
+    }
+    callback(false);
+  });
+
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = {...details.requestHeaders};
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === 'user-agent') {
+        headers[key] = cleanUserAgent;
+      } else if (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-full-version-list') {
+        const val = String(headers[key] || '');
+        if (val.includes('Electron')) {
+          headers[key] = val
+            .replace(/,?\s*"Electron";v="[^"]*"/g, '')
+            .replace(/^,\s*/, '');
+        }
+      }
+    }
+    callback({requestHeaders: headers});
+  });
 
   const distDir = path.join(__dirname, '..', 'dist');
   if (!process.env.LEXIPARCOURS_URL) {

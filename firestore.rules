@@ -8,16 +8,12 @@ service cloud.firestore {
     }
 
     // Hardened reusable primitives
-    function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+    function isValidVaultId(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
     }
 
     function incoming() {
@@ -28,217 +24,175 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isValidNotifications(n) {
-      return n is map
-        && n.keys().hasAll(['enabled', 'dailyReminderTime', 'remindStreak', 'remindFlashcards', 'lastNotifiedDate'])
-        && n.keys().hasOnly(['enabled', 'dailyReminderTime', 'remindStreak', 'remindFlashcards', 'lastNotifiedDate'])
-        && n.enabled is bool
-        && n.dailyReminderTime is string && n.dailyReminderTime.size() <= 16
-        && n.remindStreak is bool
-        && n.remindFlashcards is bool
-        && n.lastNotifiedDate is string && n.lastNotifiedDate.size() <= 32;
-    }
-
-    function isValidUserProfile(data, userId) {
+    function isValidSyncVault(data, vaultId) {
       return data.keys().hasAll([
-          'uid', 'xp', 'dailyXp', 'dailyGoalXp', 'streakDays', 'lastStudyDate',
-          'theme', 'soundEffectsEnabled', 'speakOnTokenClick', 'readingDisplayMode',
-          'progressiveKanji', 'completedLevels', 'characterMastery',
-          'totalExercisesCompleted', 'activeListId', 'deletedListIds',
-          'notifications', 'createdAt', 'updatedAt'
+          'vaultId', 'writeProof', 'version', 'profileIv', 'profileCiphertext',
+          'listRevisions', 'groupRevisions', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'xp', 'dailyXp', 'dailyGoalXp', 'streakDays', 'lastStudyDate',
-          'theme', 'soundEffectsEnabled', 'speakOnTokenClick', 'readingDisplayMode',
-          'progressiveKanji', 'completedLevels', 'characterMastery',
-          'totalExercisesCompleted', 'activeListId', 'deletedListIds',
-          'notifications', 'createdAt', 'updatedAt'
+          'vaultId', 'writeProof', 'version', 'profileIv', 'profileCiphertext',
+          'listRevisions', 'groupRevisions', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.uid)
-        && data.uid == userId
-        && data.uid == request.auth.uid
-        && data.xp is number && data.xp >= 0 && data.xp <= 10000000
-        && data.dailyXp is number && data.dailyXp >= 0 && data.dailyXp <= 1000000
-        && data.dailyGoalXp is number && data.dailyGoalXp >= 10 && data.dailyGoalXp <= 1000
-        && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 100000
-        && data.lastStudyDate is string && data.lastStudyDate.size() <= 32
-        && data.theme is string && data.theme.size() <= 16 && (data.theme == 'light' || data.theme == 'dark')
-        && data.soundEffectsEnabled is bool
-        && data.speakOnTokenClick is bool
-        && data.readingDisplayMode is string && data.readingDisplayMode.size() <= 32
-        && (
-          data.readingDisplayMode == 'romaji-all' ||
-          data.readingDisplayMode == 'romaji-kanji' ||
-          data.readingDisplayMode == 'furigana-kanji' ||
-          data.readingDisplayMode == 'none'
-        )
-        && data.progressiveKanji is bool
-        && data.completedLevels is map && data.completedLevels.size() <= 500
-        && data.characterMastery is map && data.characterMastery.size() <= 500
-        && data.totalExercisesCompleted is number && data.totalExercisesCompleted >= 0 && data.totalExercisesCompleted <= 10000000
-        && data.activeListId is string && data.activeListId.size() <= 128
-        && data.deletedListIds is list && data.deletedListIds.size() <= 200
-        && (data.deletedListIds.size() == 0 || data.deletedListIds[0] is string)
-        && isValidNotifications(data.notifications)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidVocabList(data, userId, listId) {
-      return data.keys().hasAll([
-          'id', 'ownerId', 'name', 'description', 'sourceLang', 'targetLang',
-          'words', 'clientUpdatedAt', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'ownerId', 'name', 'description', 'sourceLang', 'targetLang',
-          'words', 'clientUpdatedAt', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
-        && data.id == listId
-        && isValidId(data.ownerId)
-        && data.ownerId == userId
-        && data.ownerId == request.auth.uid
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
-        && data.description is string && data.description.size() <= 500
-        && data.sourceLang is string && data.sourceLang.size() >= 2 && data.sourceLang.size() <= 16
-        && data.targetLang is string && data.targetLang.size() >= 2 && data.targetLang.size() <= 16
-        && data.words is list && data.words.size() <= 600
-        && (data.words.size() == 0 || data.words[0] is map)
+        && isValidVaultId(data.vaultId)
+        && data.vaultId == vaultId
+        && isValidVaultId(data.writeProof)
+        && data.writeProof != data.vaultId
+        && data.version is number && data.version == 1
+        && data.profileIv is string && data.profileIv.size() >= 12 && data.profileIv.size() <= 64
+        && data.profileCiphertext is string && data.profileCiphertext.size() >= 1 && data.profileCiphertext.size() <= 400000
+        && data.listRevisions is map && data.listRevisions.size() <= 100
+        && data.groupRevisions is map && data.groupRevisions.size() <= 50
         && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidVocabGroup(data, userId, groupId) {
+    function isValidEncryptedList(data, vaultId, listId) {
       return data.keys().hasAll([
-          'id', 'ownerId', 'name', 'listIds', 'clientCreatedAt', 'createdAt', 'updatedAt'
+          'id', 'vaultId', 'writeProof', 'iv', 'ciphertext',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'name', 'listIds', 'clientCreatedAt', 'createdAt', 'updatedAt'
+          'id', 'vaultId', 'writeProof', 'iv', 'ciphertext',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
-        && data.id == groupId
-        && isValidId(data.ownerId)
-        && data.ownerId == userId
-        && data.ownerId == request.auth.uid
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
-        && data.listIds is list && data.listIds.size() >= 1 && data.listIds.size() <= 50
-        && data.listIds[0] is string
-        && data.clientCreatedAt is number && data.clientCreatedAt >= 0
+        && data.id == listId
+        && isValidVaultId(data.vaultId)
+        && data.vaultId == vaultId
+        && isValidVaultId(data.writeProof)
+        && data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 64
+        && data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 600000
+        && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function hasValidParentUser(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId))
-        && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    function isValidEncryptedGroup(data, vaultId, groupId) {
+      return data.keys().hasAll([
+          'id', 'vaultId', 'writeProof', 'iv', 'ciphertext',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'vaultId', 'writeProof', 'iv', 'ciphertext',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == groupId
+        && isValidVaultId(data.vaultId)
+        && data.vaultId == vaultId
+        && isValidVaultId(data.writeProof)
+        && data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 64
+        && data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 100000
+        && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
-    match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
+    function hasValidParentVault(vaultId) {
+      return exists(/databases/$(database)/documents/syncVaults/$(vaultId))
+        && get(/databases/$(database)/documents/syncVaults/$(vaultId)).data.vaultId == vaultId;
+    }
+
+    function matchesParentVaultProof(vaultId, proof) {
+      return exists(/databases/$(database)/documents/syncVaults/$(vaultId))
+        && get(/databases/$(database)/documents/syncVaults/$(vaultId)).data.writeProof == proof;
+    }
+
+    match /syncVaults/{vaultId} {
+      // Exact-document lookup only; 256-bit SHA-256 hash of 120-bit secret key prevents guessing,
+      // and all payload fields are AES-256-GCM encrypted client-side.
+      allow get: if isValidVaultId(vaultId);
       allow list: if false;
 
-      allow create: if isOwner(userId)
-        && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
+      allow create: if isValidVaultId(vaultId)
+        && isValidSyncVault(incoming(), vaultId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isOwner(userId)
-        && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
+      allow update: if isValidVaultId(vaultId)
+        && isValidSyncVault(incoming(), vaultId)
+        && incoming().vaultId == existing().vaultId
+        && incoming().writeProof == existing().writeProof
+        && incoming().version == existing().version
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Sync learning progress, preferences, and deleted list tombstones
+          // Action: Update encrypted profile snapshot and subcollection revision maps
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'xp', 'dailyXp', 'dailyGoalXp', 'streakDays', 'lastStudyDate',
-            'theme', 'soundEffectsEnabled', 'speakOnTokenClick', 'readingDisplayMode',
-            'progressiveKanji', 'completedLevels', 'characterMastery',
-            'totalExercisesCompleted', 'activeListId', 'deletedListIds',
-            'notifications', 'updatedAt'
+            'profileIv', 'profileCiphertext', 'listRevisions', 'groupRevisions',
+            'clientUpdatedAt', 'updatedAt'
           ])
         );
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if false;
 
       match /lists/{listId} {
-        allow get: if isOwner(userId)
-          && isValidId(userId)
+        allow get: if isValidVaultId(vaultId)
           && isValidId(listId)
-          && hasValidParentUser(userId);
+          && hasValidParentVault(vaultId);
+        allow list: if false;
 
-        allow list: if isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isOwner(userId)
-          && isValidId(userId)
+        allow create: if isValidVaultId(vaultId)
           && isValidId(listId)
-          && isValidVocabList(incoming(), userId, listId)
+          && isValidEncryptedList(incoming(), vaultId, listId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && hasValidParentUser(userId);
+          && matchesParentVaultProof(vaultId, incoming().writeProof);
 
-        allow update: if isOwner(userId)
-          && isValidId(userId)
+        allow update: if isValidVaultId(vaultId)
           && isValidId(listId)
-          && isValidVocabList(incoming(), userId, listId)
+          && isValidEncryptedList(incoming(), vaultId, listId)
           && incoming().id == existing().id
-          && incoming().ownerId == existing().ownerId
+          && incoming().vaultId == existing().vaultId
+          && incoming().writeProof == existing().writeProof
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Update vocabulary list metadata or words/SM-2 progress
+            // Action: Update encrypted vocabulary list ciphertext
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'description', 'sourceLang', 'targetLang', 'words', 'clientUpdatedAt', 'updatedAt'
+              'iv', 'ciphertext', 'clientUpdatedAt', 'updatedAt'
             ])
           )
-          && hasValidParentUser(userId);
+          && matchesParentVaultProof(vaultId, incoming().writeProof);
 
-        allow delete: if isOwner(userId)
-          && isValidId(userId)
+        allow delete: if isValidVaultId(vaultId)
           && isValidId(listId)
-          && hasValidParentUser(userId);
+          && hasValidParentVault(vaultId);
       }
 
       match /groups/{groupId} {
-        allow get: if isOwner(userId)
-          && isValidId(userId)
+        allow get: if isValidVaultId(vaultId)
           && isValidId(groupId)
-          && hasValidParentUser(userId);
+          && hasValidParentVault(vaultId);
+        allow list: if false;
 
-        allow list: if isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isOwner(userId)
-          && isValidId(userId)
+        allow create: if isValidVaultId(vaultId)
           && isValidId(groupId)
-          && isValidVocabGroup(incoming(), userId, groupId)
+          && isValidEncryptedGroup(incoming(), vaultId, groupId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && hasValidParentUser(userId);
+          && matchesParentVaultProof(vaultId, incoming().writeProof);
 
-        allow update: if isOwner(userId)
-          && isValidId(userId)
+        allow update: if isValidVaultId(vaultId)
           && isValidId(groupId)
-          && isValidVocabGroup(incoming(), userId, groupId)
+          && isValidEncryptedGroup(incoming(), vaultId, groupId)
           && incoming().id == existing().id
-          && incoming().ownerId == existing().ownerId
+          && incoming().vaultId == existing().vaultId
+          && incoming().writeProof == existing().writeProof
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Rename or modify member list IDs in group
+            // Action: Update encrypted vocabulary group ciphertext
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'listIds', 'updatedAt'
+              'iv', 'ciphertext', 'clientUpdatedAt', 'updatedAt'
             ])
           )
-          && hasValidParentUser(userId);
+          && matchesParentVaultProof(vaultId, incoming().writeProof);
 
-        allow delete: if isOwner(userId)
-          && isValidId(userId)
+        allow delete: if isValidVaultId(vaultId)
           && isValidId(groupId)
-          && hasValidParentUser(userId);
+          && hasValidParentVault(vaultId);
       }
     }
   }
