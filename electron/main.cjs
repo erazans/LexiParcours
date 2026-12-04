@@ -1,7 +1,9 @@
-const {app, BrowserWindow, shell} = require('electron');
-const http = require('http');
+const {app, BrowserWindow, nativeTheme, net, session, shell} = require('electron');
 const fs = require('fs');
 const path = require('path');
+
+const APP_HOST = 'supple-cascade-4pz3c.web.app';
+const APP_URL = `https://${APP_HOST}/`;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -20,46 +22,118 @@ const MIME_TYPES = {
   '.pdf': 'application/pdf',
 };
 
-let staticServer = null;
+const ALLOWED_TTS_LANGS = new Set(['ja', 'fr', 'en', 'es', 'de']);
 
-function startLocalServer(distDir) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const reqUrl = (req.url || '/').split('?')[0];
-      const safePath = path
-        .normalize(decodeURIComponent(reqUrl))
-        .replace(/^(\.\.[/\\])+/, '');
-      let filePath = path.join(distDir, safePath === '/' ? 'index.html' : safePath);
+async function handleTtsRequest(urlObj) {
+  const rawText = (urlObj.searchParams.get('text') || '').trim();
+  const rawLang = (urlObj.searchParams.get('lang') || 'ja').trim().toLowerCase();
+  const langCode = rawLang.split('-')[0];
 
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(distDir, 'index.html');
+  if (!rawText || rawText.length > 180) {
+    return new Response('Bad Request', {status: 400});
+  }
+
+  const safeLang = ALLOWED_TTS_LANGS.has(langCode) ? langCode : 'ja';
+  const encoded = encodeURIComponent(rawText);
+  const endpoints = [
+    `https://translate.google.com/translate_tts?ie=UTF-8&tl=${safeLang}&client=tw-ob&q=${encoded}`,
+    `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${safeLang}&client=gtx&q=${encoded}`,
+  ];
+
+  for (const target of endpoints) {
+    try {
+      const resp = await net.fetch(target, {
+        bypassCustomProtocolHandlers: true,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+          Referer: 'https://translate.google.com/',
+          Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
+        },
+      });
+      if (resp.ok) {
+        const buf = await resp.arrayBuffer();
+        if (buf.byteLength > 200) {
+          return new Response(buf, {
+            status: 200,
+            headers: {
+              'Content-Type': 'audio/mpeg',
+              'Cache-Control': 'public, max-age=86400',
+            },
+          });
+        }
       }
+    } catch {
+      // Try next TTS endpoint
+    }
+  }
+  return new Response('TTS unavailable', {status: 503});
+}
 
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, {
+function registerAppProtocol(distDir) {
+  session.defaultSession.protocol.handle('https', async (request) => {
+    let urlObj;
+    try {
+      urlObj = new URL(request.url);
+    } catch {
+      return net.fetch(request, {bypassCustomProtocolHandlers: true});
+    }
+
+    // Intercept ONLY the local LexiParcours authorized domain (excluding Firebase /__/ routes)
+    if (urlObj.hostname !== APP_HOST || urlObj.pathname.startsWith('/__/')) {
+      return net.fetch(request, {bypassCustomProtocolHandlers: true});
+    }
+
+    if (urlObj.pathname === '/api/tts') {
+      return handleTtsRequest(urlObj);
+    }
+
+    const decodedPath = decodeURIComponent(urlObj.pathname || '/');
+    const safePath = path
+      .normalize(decodedPath)
+      .replace(/^(\.\.[/\\])+/, '')
+      .replace(/^[/\\]+/, '');
+
+    let filePath = path.join(distDir, safePath === '' ? 'index.html' : safePath);
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      if (path.extname(safePath) !== '') {
+        return new Response('Not Found', {status: 404});
+      }
+      filePath = path.join(distDir, 'index.html');
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const data = fs.readFileSync(filePath);
+    return new Response(data, {
+      status: 200,
+      headers: {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000',
-      });
-      fs.createReadStream(filePath).pipe(res);
-    });
-
-    server.on('error', reject);
-    server.listen(0, 'localhost', () => {
-      const address = server.address();
-      resolve({server, port: address.port});
+      },
     });
   });
 }
 
-async function createWindow() {
-  const distDir = path.join(__dirname, '..', 'dist');
-  let startUrl = process.env.LEXIPARCOURS_URL;
-
-  if (!startUrl) {
-    const started = await startLocalServer(distDir);
-    staticServer = started.server;
-    startUrl = `http://localhost:${started.port}`;
+function isAuthOrAppUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    const h = u.hostname.toLowerCase();
+    return (
+      h === APP_HOST ||
+      h.endsWith('.firebaseapp.com') ||
+      h.endsWith('.web.app') ||
+      h === 'accounts.google.com' ||
+      h.endsWith('.google.com') ||
+      h.endsWith('.googleusercontent.com') ||
+      h.endsWith('.gstatic.com')
+    );
+  } catch {
+    return false;
   }
+}
+
+async function createWindow() {
+  const startUrl = process.env.LEXIPARCOURS_URL || APP_URL;
 
   const win = new BrowserWindow({
     width: 1280,
@@ -69,7 +143,7 @@ async function createWindow() {
     title: 'LexiParcours — Japonais, Kana, Kanji & Vocabulaire',
     icon: path.join(__dirname, '..', 'public', 'pwa-512x512.png'),
     autoHideMenuBar: true,
-    backgroundColor: '#F7F9FB',
+    backgroundColor: '#020617',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -79,17 +153,14 @@ async function createWindow() {
 
   // Allow Firebase Google Auth popups while opening external links in default browser
   win.webContents.setWindowOpenHandler(({url}) => {
-    if (
-      url.startsWith('https://accounts.google.com') ||
-      url.includes('firebaseapp.com/__/auth') ||
-      url.startsWith(startUrl)
-    ) {
+    if (isAuthOrAppUrl(url) || url.startsWith(startUrl)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
           width: 520,
           height: 680,
           autoHideMenuBar: true,
+          backgroundColor: '#020617',
           webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,
@@ -106,6 +177,15 @@ async function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Match dark mode default on native titlebar and strip Electron token for Google OAuth
+  nativeTheme.themeSource = 'dark';
+  app.userAgentFallback = app.userAgentFallback.replace(/Electron\/[^\s]+\s*/g, '');
+
+  const distDir = path.join(__dirname, '..', 'dist');
+  if (!process.env.LEXIPARCOURS_URL) {
+    registerAppProtocol(distDir);
+  }
+
   createWindow();
 
   app.on('activate', () => {
@@ -116,10 +196,6 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (staticServer) {
-    staticServer.close();
-    staticServer = null;
-  }
   if (process.platform !== 'darwin') {
     app.quit();
   }

@@ -66,6 +66,7 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
           npx cap sync android
+          node scripts/patch-capacitor-android.mjs
 
       - name: Compile Android APK
         working-directory: android
