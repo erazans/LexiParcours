@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "build": "node scripts/ensure-native-bindings.mjs && vite build",
     "build:exe": "npm run build && npx --yes electron-builder --config electron-builder.json --win",
     "build:apk": "npm run build && npx --yes @capacitor/cli sync android && node scripts/patch-capacitor-android.mjs && cd android && ./gradlew assembleDebug",
     "preview": "vite preview",

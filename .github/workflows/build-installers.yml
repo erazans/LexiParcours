@@ -20,13 +20,15 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: |
+          if (Test-Path package-lock.json) { Remove-Item -Force package-lock.json }
+          npm install --legacy-peer-deps
 
       - name: Build web bundle
         run: npm run build
 
       - name: Install Electron & Electron Builder
-        run: npm install --no-save electron electron-builder
+        run: npm install --no-save --legacy-peer-deps electron electron-builder
 
       - name: Package Windows .exe (Installer + Portable)
         run: npx electron-builder --config electron-builder.json --win
@@ -56,14 +58,16 @@ jobs:
           java-version: 21
 
       - name: Install dependencies
-        run: npm install
+        run: |
+          rm -f package-lock.json
+          npm install --legacy-peer-deps
 
       - name: Build web bundle
         run: npm run build
 
       - name: Setup Capacitor Android project
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
           npx cap sync android
           node scripts/patch-capacitor-android.mjs
