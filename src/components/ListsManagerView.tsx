@@ -1,4 +1,4 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Check,
   ChevronDown,
@@ -10,17 +10,20 @@ import {
   Layers,
   Link2,
   Loader2,
+  Pencil,
   Play,
   Plus,
   Search,
   Trash2,
   Upload,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
   getLanguageOption,
   SUPPORTED_LANGUAGES,
 } from '../data/starterLists';
+import {CustomSelect} from './CustomSelect';
 import {
   ExerciseType,
   ReadingDisplayMode,
@@ -64,6 +67,19 @@ interface ListsManagerViewProps {
       phonetic?: string;
     },
   ) => void;
+  onUpdateWord: (
+    listId: string,
+    wordId: string,
+    updates: {
+      term: string;
+      translation: string;
+      reading?: string;
+      romaji?: string;
+      phonetic?: string;
+      exampleSentence?: string;
+      exampleTranslation?: string;
+    },
+  ) => void;
   onDeleteWord: (listId: string, wordId: string) => void;
   onStartListReview: (
     deck: VocabList,
@@ -93,6 +109,7 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   onCreateGroup,
   onDeleteGroup,
   onAddWord,
+  onUpdateWord,
   onDeleteWord,
   onStartListReview,
   onGoToLearn,
@@ -112,6 +129,20 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   const [newTranslation, setNewTranslation] = useState('');
   const [newExample, setNewExample] = useState('');
   const [newExampleTr, setNewExampleTr] = useState('');
+
+  // Inline word editing state
+  const [editingWordId, setEditingWordId] = useState<string | null>(null);
+  const [editTerm, setEditTerm] = useState('');
+  const [editTranslation, setEditTranslation] = useState('');
+  const [editReading, setEditReading] = useState('');
+  const [editRomaji, setEditRomaji] = useState('');
+  const [editPhonetic, setEditPhonetic] = useState('');
+  const [editExample, setEditExample] = useState('');
+  const [editExampleTr, setEditExampleTr] = useState('');
+
+  useEffect(() => {
+    setEditingWordId(null);
+  }, [activeList?.id]);
 
   // Group creator state
   const [groupName, setGroupName] = useState('');
@@ -248,6 +279,45 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
     setNewTranslation('');
     setNewExample('');
     setNewExampleTr('');
+  };
+
+  const handleStartEditWord = (word: VocabWord) => {
+    setEditingWordId(word.id);
+    setEditTerm(word.term);
+    setEditTranslation(word.translation);
+    setEditReading(word.reading ?? '');
+    setEditRomaji(word.romaji ?? '');
+    setEditPhonetic(word.phonetic ?? '');
+    setEditExample(word.exampleSentence ?? '');
+    setEditExampleTr(word.exampleTranslation ?? '');
+  };
+
+  const handleCancelEditWord = () => {
+    setEditingWordId(null);
+  };
+
+  const handleSaveEditWord = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !activeList ||
+      activeList.isGroup ||
+      !editingWordId ||
+      !editTerm.trim() ||
+      !editTranslation.trim()
+    ) {
+      return;
+    }
+    const isJapanese = activeList.targetLang.startsWith('ja');
+    onUpdateWord(activeList.id, editingWordId, {
+      term: editTerm,
+      translation: editTranslation,
+      reading: isJapanese ? editReading : undefined,
+      romaji: isJapanese ? editRomaji : undefined,
+      phonetic: isJapanese ? undefined : editPhonetic,
+      exampleSentence: editExample,
+      exampleTranslation: editExampleTr,
+    });
+    setEditingWordId(null);
   };
 
   const handleExportCSV = (list: VocabList, e?: React.MouseEvent) => {
@@ -401,22 +471,18 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
                 >
                   Langue apprise (voix & micro)
                 </label>
-                <select
-                  id="import-lang"
-                  value={newListLang}
-                  onChange={(e) => setNewListLang(e.target.value)}
-                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
-                >
-                  {SUPPORTED_LANGUAGES.map((l) => (
-                    <option
-                      key={l.code}
-                      value={l.code}
-                      className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
-                    >
-                      {l.label} ({l.shortCode})
-                    </option>
-                  ))}
-                </select>
+                <div className="mt-1.5">
+                  <CustomSelect
+                    id="import-lang"
+                    ariaLabel="Langue apprise (voix & micro)"
+                    value={newListLang}
+                    onChange={(nextLang) => setNewListLang(nextLang)}
+                    options={SUPPORTED_LANGUAGES.map((l) => ({
+                      value: l.code,
+                      label: `${l.label} (${l.shortCode})`,
+                    }))}
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -982,74 +1048,247 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
                     Aucun mot trouvé.
                   </p>
                 ) : (
-                  filteredWords.map((word) => (
-                    <div
-                      key={`${word.sourceListId ?? activeList.id}-${word.id}`}
-                      className="flex items-center justify-between gap-4 py-3.5"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          aria-label={`Écouter ${word.term}`}
-                          onClick={() =>
-                            speakText(
-                              word.reading || word.term,
-                              activeList.targetLang,
-                            )
-                          }
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-sky-600 hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-400 dark:hover:bg-slate-700"
+                  filteredWords.map((word) => {
+                    const isEditing =
+                      !activeList.isGroup && editingWordId === word.id;
+                    const isJapanese = activeList.targetLang.startsWith('ja');
+
+                    if (isEditing) {
+                      return (
+                        <form
+                          key={`${word.sourceListId ?? activeList.id}-${word.id}`}
+                          onSubmit={handleSaveEditWord}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') handleCancelEditWord();
+                          }}
+                          className="my-2 space-y-3 rounded-xl border border-emerald-300 bg-emerald-50/40 p-4 dark:border-emerald-700/80 dark:bg-emerald-950/25"
                         >
-                          <Volume2 className="h-4 w-4" />
-                        </button>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            <span className="font-jp font-semibold text-slate-900 dark:text-slate-100">
-                              {word.term}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                              Modifier le mot
                             </span>
-                            <span className="text-sm text-slate-400">→</span>
-                            <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                              {word.translation}
-                            </span>
-                            {word.phonetic && (
-                              <span className="font-mono text-xs text-slate-400 dark:text-slate-400">
-                                {word.phonetic}
-                              </span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={handleCancelEditWord}
+                              aria-label="Annuler la modification"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
                           </div>
-                          {word.exampleSentence && (
-                            <div className="mt-1">
-                              <JapaneseSentenceDisplay
-                                sentence={word.exampleSentence}
-                                mode={readingDisplayMode}
-                                extraMappings={
-                                  word.reading
-                                    ? {[word.term]: word.reading}
-                                    : undefined
-                                }
-                                className="text-xs leading-loose text-slate-500 dark:text-slate-400"
+
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                Mot ({getLanguageOption(activeList.targetLang).label})
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                autoFocus
+                                value={editTerm}
+                                onChange={(e) => setEditTerm(e.target.value)}
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                               />
                             </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                Traduction (Français)
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={editTranslation}
+                                onChange={(e) =>
+                                  setEditTranslation(e.target.value)
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                              />
+                            </div>
+
+                            {isJapanese ? (
+                              <>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                    Lecture kana (optionnel)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editReading}
+                                    onChange={(e) =>
+                                      setEditReading(e.target.value)
+                                    }
+                                    placeholder="Ex. たべる"
+                                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                    Rōmaji (optionnel)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editRomaji}
+                                    onChange={(e) =>
+                                      setEditRomaji(e.target.value)
+                                    }
+                                    placeholder="Ex. taberu"
+                                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                                  />
+                                </div>
+                              </>
+                            ) : (
+                              <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                  Prononciation / Phonétique (optionnel)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editPhonetic}
+                                  onChange={(e) =>
+                                    setEditPhonetic(e.target.value)
+                                  }
+                                  className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                                />
+                              </div>
+                            )}
+
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                Phrase d’exemple (optionnel)
+                              </label>
+                              <input
+                                type="text"
+                                value={editExample}
+                                onChange={(e) => setEditExample(e.target.value)}
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                Traduction phrase (optionnel)
+                              </label>
+                              <input
+                                type="text"
+                                value={editExampleTr}
+                                onChange={(e) =>
+                                  setEditExampleTr(e.target.value)
+                                }
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={handleCancelEditWord}
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              <span>Annuler</span>
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={
+                                !editTerm.trim() || !editTranslation.trim()
+                              }
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>Enregistrer</span>
+                            </button>
+                          </div>
+                        </form>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={`${word.sourceListId ?? activeList.id}-${word.id}`}
+                        className="flex items-center justify-between gap-4 py-3.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            aria-label={`Écouter ${word.term}`}
+                            onClick={() =>
+                              speakText(
+                                word.reading || word.term,
+                                activeList.targetLang,
+                              )
+                            }
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-sky-600 hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-400 dark:hover:bg-slate-700"
+                          >
+                            <Volume2 className="h-4 w-4" />
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span className="font-jp font-semibold text-slate-900 dark:text-slate-100">
+                                {word.term}
+                              </span>
+                              <span className="text-sm text-slate-400">→</span>
+                              <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                                {word.translation}
+                              </span>
+                              {word.phonetic && (
+                                <span className="font-mono text-xs text-slate-400 dark:text-slate-400">
+                                  {word.phonetic}
+                                </span>
+                              )}
+                            </div>
+                            {word.exampleSentence && (
+                              <div className="mt-1">
+                                <JapaneseSentenceDisplay
+                                  sentence={word.exampleSentence}
+                                  mode={readingDisplayMode}
+                                  extraMappings={
+                                    word.reading
+                                      ? {[word.term]: word.reading}
+                                      : undefined
+                                  }
+                                  className="text-xs leading-loose text-slate-500 dark:text-slate-400"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                          <span className="hidden font-mono text-xs font-medium text-slate-500 tabular-nums sm:inline sm:mr-1 dark:text-slate-400">
+                            {word.mastery}%
+                          </span>
+                          {!activeList.isGroup && (
+                            <>
+                              <button
+                                type="button"
+                                aria-label={`Modifier ${word.term}`}
+                                title="Modifier ce mot"
+                                onClick={() => handleStartEditWord(word)}
+                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-emerald-50 hover:text-emerald-600 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-400"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Supprimer ${word.term}`}
+                                title="Supprimer ce mot"
+                                onClick={() => {
+                                  if (editingWordId === word.id) {
+                                    setEditingWordId(null);
+                                  }
+                                  onDeleteWord(activeList.id, word.id);
+                                }}
+                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
-
-                      <div className="flex items-center gap-3 shrink-0">
-                        <span className="hidden font-mono text-xs font-medium text-slate-500 tabular-nums sm:inline dark:text-slate-400">
-                          {word.mastery}%
-                        </span>
-                        {!activeList.isGroup && (
-                          <button
-                            type="button"
-                            aria-label={`Supprimer ${word.term}`}
-                            onClick={() => onDeleteWord(activeList.id, word.id)}
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </section>

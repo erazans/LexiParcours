@@ -15,6 +15,7 @@ import {GRAMMAR_LESSONS, GrammarLesson} from '../data/grammarLessons';
 import {ReadingDisplayMode} from '../types/vocab';
 import {playFeedbackSound, speakText} from '../utils/speech';
 import {JapaneseSentenceDisplay} from './JapaneseTermDisplay';
+import {CustomSelect} from './CustomSelect';
 
 interface GrammarViewProps {
   readingDisplayMode: ReadingDisplayMode;
@@ -170,22 +171,18 @@ export const GrammarView: React.FC<GrammarViewProps> = ({
           <label htmlFor="grammar-lesson-select" className="sr-only">
             Choisir une leçon de grammaire
           </label>
-          <select
-            id="grammar-lesson-select"
-            value={lesson.id}
-            onChange={(e) => selectLesson(e.target.value)}
-            className="h-[44px] min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:bg-slate-800"
-          >
-            {GRAMMAR_LESSONS.map((l) => (
-              <option
-                key={l.id}
-                value={l.id}
-                className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
-              >
-                Leçon {l.number} — {l.subtitle}
-              </option>
-            ))}
-          </select>
+          <div className="w-full min-w-0 flex-1">
+            <CustomSelect
+              id="grammar-lesson-select"
+              ariaLabel="Choisir une leçon de grammaire"
+              value={lesson.id}
+              onChange={(nextId) => selectLesson(nextId)}
+              options={GRAMMAR_LESSONS.map((l) => ({
+                value: l.id,
+                label: `Leçon ${l.number} — ${l.subtitle}`,
+              }))}
+            />
+          </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button

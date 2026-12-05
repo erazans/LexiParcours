@@ -476,6 +476,7 @@ export default function App() {
               onCreateGroup={store.createListGroup}
               onDeleteGroup={store.deleteListGroup}
               onAddWord={store.addWordToList}
+              onUpdateWord={store.updateWordInList}
               onDeleteWord={store.deleteWordFromList}
               onStartListReview={handleStartListReview}
               onGoToLearn={() => setActiveTab('learn')}

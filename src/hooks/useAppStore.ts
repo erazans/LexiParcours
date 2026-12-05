@@ -603,6 +603,66 @@ export function useAppStore() {
     );
   }, []);
 
+  const updateWordInList = useCallback(
+    (
+      listId: string,
+      wordId: string,
+      updates: {
+        term: string;
+        translation: string;
+        reading?: string;
+        romaji?: string;
+        phonetic?: string;
+        exampleSentence?: string;
+        exampleTranslation?: string;
+      },
+    ) => {
+      const nextTerm = updates.term.trim();
+      const nextTranslation = updates.translation.trim();
+      if (!nextTerm || !nextTranslation) return;
+      setLists((prev) =>
+        prev.map((l) => {
+          if (l.id !== listId && !listId.startsWith('group-')) return l;
+          const hasWord = l.words.some((w) => w.id === wordId);
+          if (!hasWord) return l;
+          return {
+            ...l,
+            updatedAt: Date.now(),
+            words: l.words.map((w) => {
+              if (w.id !== wordId) return w;
+              const nextReading = updates.reading?.trim() || undefined;
+              const nextRomaji = updates.romaji?.trim() || undefined;
+              const nextPhonetic =
+                updates.phonetic !== undefined
+                  ? updates.phonetic.trim() || undefined
+                  : nextReading && nextRomaji
+                    ? `${nextReading} · ${nextRomaji}`
+                    : nextReading || nextRomaji;
+              const nextExample = updates.exampleSentence?.trim() || undefined;
+              const nextExampleTr =
+                updates.exampleTranslation?.trim() || undefined;
+              const exampleChanged = nextExample !== w.exampleSentence;
+              return {
+                ...w,
+                term: nextTerm,
+                translation: nextTranslation,
+                reading: nextReading,
+                romaji: nextRomaji,
+                phonetic: nextPhonetic,
+                exampleSentence: nextExample,
+                exampleTranslation: nextExampleTr,
+                ...(exampleChanged
+                  ? {exampleReading: undefined, exampleTokens: undefined}
+                  : {}),
+              };
+            }),
+          };
+        }),
+      );
+    },
+    [],
+  );
+
   const applyExerciseWordResult = useCallback(
     (listId: string, wordId: string, isCorrect: boolean) => {
       const isGroupId = listId.startsWith('group-');
@@ -883,6 +943,7 @@ export function useAppStore() {
     deleteListGroup,
     addWordToList,
     appendWordsToList,
+    updateWordInList,
     deleteWordFromList,
     applyExerciseWordResult,
     completeLesson,

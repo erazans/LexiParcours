@@ -22,6 +22,7 @@ import {
 import {getSpeakableTextForCharacter} from '../utils/japaneseScript';
 import {playFeedbackSound, speakText, stopSpeaking} from '../utils/speech';
 import {StrokeCanvas, StrokeEvaluation} from './StrokeCanvas';
+import {CustomSelect} from './CustomSelect';
 
 interface KanaKanjiViewProps {
   characterMastery: Record<string, CharacterMastery>;
@@ -656,30 +657,24 @@ export const KanaKanjiView: React.FC<KanaKanjiViewProps> = ({
         {/* Aligned Group filter + 3 Quiz Launchers */}
         <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 lg:grid-cols-12 lg:items-center dark:border-slate-800">
           <div className="lg:col-span-4">
-            <select
-              aria-label="Filtrer par ligne ou thème"
+            <CustomSelect
+              ariaLabel="Filtrer par ligne ou thème"
               value={selectedGroup}
-              onChange={(e) => setSelectedGroup(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
-            >
-              <option
-                value="all"
-                className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
-              >
-                {scriptTab === 'kanji'
-                  ? 'Tous les thèmes officiels'
-                  : 'Toutes les lignes (46)'}
-              </option>
-              {groups.map((g) => (
-                <option
-                  key={g}
-                  value={g}
-                  className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  {g}
-                </option>
-              ))}
-            </select>
+              onChange={(nextGroup) => setSelectedGroup(nextGroup)}
+              options={[
+                {
+                  value: 'all',
+                  label:
+                    scriptTab === 'kanji'
+                      ? 'Tous les thèmes officiels'
+                      : 'Toutes les lignes (46)',
+                },
+                ...groups.map((g) => ({
+                  value: g,
+                  label: g,
+                })),
+              ]}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:col-span-8">

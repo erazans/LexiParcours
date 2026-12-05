@@ -11,6 +11,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import {getLanguageOption} from '../data/starterLists';
+import {CustomSelect} from './CustomSelect';
 import {
   CharacterMastery,
   ExerciseType,
@@ -230,43 +231,32 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
             <label htmlFor="flashcard-deck-select" className="sr-only">
               Changer de liste ou de groupe
             </label>
-            <select
+            <CustomSelect
               id="flashcard-deck-select"
+              ariaLabel="Changer de liste ou de groupe"
               value={activeList.id}
-              onChange={(e) => onSelectList(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:bg-slate-800"
-            >
-              <optgroup
-                label="Listes individuelles"
-                className="bg-white text-slate-700 dark:bg-slate-900 dark:text-slate-300"
-              >
-                {standardLists.map((l) => (
-                  <option
-                    key={l.id}
-                    value={l.id}
-                    className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
-                  >
-                    {l.name} ({l.words.length})
-                  </option>
-                ))}
-              </optgroup>
-              {mergedGroups.length > 0 && (
-                <optgroup
-                  label="Groupes fusionnés"
-                  className="bg-white text-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                >
-                  {mergedGroups.map((g) => (
-                    <option
-                      key={g.id}
-                      value={g.id}
-                      className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
-                    >
-                      Groupe : {g.name} ({g.words.length})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+              onChange={(nextId) => onSelectList(nextId)}
+              groups={[
+                {
+                  label: 'Listes individuelles',
+                  options: standardLists.map((l) => ({
+                    value: l.id,
+                    label: `${l.name} (${l.words.length})`,
+                  })),
+                },
+                ...(mergedGroups.length > 0
+                  ? [
+                      {
+                        label: 'Groupes fusionnés',
+                        options: mergedGroups.map((g) => ({
+                          value: g.id,
+                          label: `Groupe : ${g.name} (${g.words.length})`,
+                        })),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           </div>
         </div>
 
