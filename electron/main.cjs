@@ -1,4 +1,5 @@
-const {app, BrowserWindow, nativeTheme, net, session, shell} = require('electron');
+const {app, BrowserWindow, ipcMain, nativeTheme, net, session, shell} = require('electron');
+const {spawn} = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -138,6 +139,177 @@ function isAuthOrAppUrl(urlStr) {
   }
 }
 
+function isTrustedGitHubUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host === 'api.github.com' ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedSender(event) {
+  try {
+    const frameUrl = event?.senderFrame?.url || '';
+    const u = new URL(frameUrl);
+    return (
+      u.hostname === APP_HOST ||
+      u.hostname === 'localhost' ||
+      u.hostname === '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function fetchWithValidatedRedirects(initialUrl, maxRedirects = 5) {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isTrustedGitHubUrl(currentUrl)) {
+      throw new Error('URL de mise à jour non autorisée (domaine GitHub requis).');
+    }
+    const resp = await net.fetch(currentUrl, {
+      bypassCustomProtocolHandlers: true,
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'LexiParcours-Updater/1.0',
+        Accept: 'application/octet-stream, */*',
+      },
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location');
+      if (!location) {
+        throw new Error('Redirection invalide lors du téléchargement.');
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return resp;
+  }
+  throw new Error('Trop de redirections lors du téléchargement.');
+}
+
+function registerUpdaterIpc() {
+  ipcMain.handle('updater:get-version', (event) => {
+    if (!isTrustedSender(event)) return '1.0.0';
+    return app.getVersion();
+  });
+
+  ipcMain.handle('updater:open-external', async (event, rawUrl) => {
+    if (!isTrustedSender(event) || !isTrustedGitHubUrl(rawUrl)) {
+      return false;
+    }
+    await shell.openExternal(rawUrl);
+    return true;
+  });
+
+  ipcMain.handle('updater:download-and-install', async (event, payload) => {
+    if (!isTrustedSender(event)) {
+      return {ok: false, error: 'Origine non autorisée.'};
+    }
+    const downloadUrl = payload && typeof payload.downloadUrl === 'string' ? payload.downloadUrl : '';
+    const rawFileName = payload && typeof payload.fileName === 'string' ? payload.fileName : 'LexiParcours-Update.exe';
+
+    if (!isTrustedGitHubUrl(downloadUrl)) {
+      return {ok: false, error: 'Lien de téléchargement GitHub invalide.'};
+    }
+
+    const baseName = path.basename(rawFileName).replace(/[^A-Za-z0-9._-]/g, '_');
+    const safeFileName = baseName.toLowerCase().endsWith('.exe')
+      ? baseName
+      : `${baseName}.exe`;
+
+    const updatesDir = path.resolve(app.getPath('temp'), 'LexiParcours-Updates');
+    fs.mkdirSync(updatesDir, {recursive: true});
+    const destPath = path.resolve(updatesDir, safeFileName);
+    if (!destPath.startsWith(updatesDir + path.sep)) {
+      return {ok: false, error: 'Chemin de fichier invalide.'};
+    }
+
+    const sendProgress = (stage, receivedBytes, totalBytes) => {
+      const percent =
+        totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : 0;
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('updater:progress', {
+          stage,
+          receivedBytes,
+          totalBytes,
+          percent,
+        });
+      }
+    };
+
+    try {
+      sendProgress('downloading', 0, 0);
+      const response = await fetchWithValidatedRedirects(downloadUrl);
+      if (!response.ok || !response.body) {
+        return {
+          ok: false,
+          error: `Échec du téléchargement (HTTP ${response.status}).`,
+        };
+      }
+
+      const totalBytes = Number(response.headers.get('content-length') || 0);
+      const MAX_BYTES = 350 * 1024 * 1024;
+      if (totalBytes > MAX_BYTES) {
+        return {ok: false, error: 'Fichier de mise à jour trop volumineux.'};
+      }
+
+      const fileStream = fs.createWriteStream(destPath);
+      const reader = response.body.getReader();
+      let receivedBytes = 0;
+
+      try {
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          if (value) {
+            receivedBytes += value.byteLength;
+            if (receivedBytes > MAX_BYTES) {
+              throw new Error('Taille maximale dépassée.');
+            }
+            fileStream.write(Buffer.from(value));
+            sendProgress('downloading', receivedBytes, totalBytes);
+          }
+        }
+      } finally {
+        await new Promise((resolve) => fileStream.end(resolve));
+      }
+
+      sendProgress('installing', receivedBytes, totalBytes || receivedBytes);
+
+      const child = spawn(destPath, [], {
+        detached: true,
+        stdio: 'ignore',
+        shell: false,
+      });
+      child.unref();
+
+      setTimeout(() => {
+        app.quit();
+      }, 450);
+
+      return {ok: true};
+    } catch (err) {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Erreur lors de la mise à jour.',
+      };
+    }
+  });
+}
+
 async function createWindow() {
   const startUrl = process.env.LEXIPARCOURS_URL || APP_URL;
 
@@ -151,6 +323,7 @@ async function createWindow() {
     autoHideMenuBar: true,
     backgroundColor: '#020617',
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -224,6 +397,8 @@ app.whenReady().then(() => {
     }
     callback({requestHeaders: headers});
   });
+
+  registerUpdaterIpc();
 
   const distDir = path.join(__dirname, '..', 'dist');
   if (!process.env.LEXIPARCOURS_URL) {

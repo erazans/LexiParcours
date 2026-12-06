@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {sendSystemNotification} from '../hooks/useAppStore';
+import {AppUpdaterController} from '../hooks/useAppUpdater';
 import {CloudSyncState} from '../hooks/useCloudSync';
 import {
   AppNotification,
@@ -26,6 +27,7 @@ import {
   ThemeMode,
   UserProgress,
 } from '../types/vocab';
+import {AppUpdatePanel} from './AppUpdatePanel';
 import {PWAInstallButton} from './PWAInstallButton';
 import {QrSyncPanel} from './QrSyncPanel';
 
@@ -33,6 +35,7 @@ interface SettingsNotificationsViewProps {
   progress: UserProgress;
   dueFlashcardsCount: number;
   cloudSync: CloudSyncState;
+  updater: AppUpdaterController;
   onCreateNewSyncKey: () => Promise<string>;
   onConnectWithSyncKey: (rawKey: string) => Promise<boolean>;
   onDisconnectSync: () => void;
@@ -94,6 +97,7 @@ export const SettingsNotificationsView: React.FC<
   progress,
   dueFlashcardsCount,
   cloudSync,
+  updater,
   onCreateNewSyncKey,
   onConnectWithSyncKey,
   onDisconnectSync,
@@ -177,12 +181,15 @@ export const SettingsNotificationsView: React.FC<
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
         <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Synchronisation Cloud · Installation .exe / .apk · Écriture · Audio · Rappels
+          Version {updater.currentVersion} · Mises à jour GitHub · Synchronisation Cloud · Écriture · Audio · Rappels
         </div>
         <h1 className="mt-0.5 font-display text-xl font-bold text-slate-900 sm:text-2xl dark:text-slate-100">
           Paramètres
         </h1>
       </section>
+
+      {/* GitHub Releases Automatic & Manual App Updater */}
+      <AppUpdatePanel updater={updater} />
 
       {/* Online Encrypted Cloud Sync Android <-> Windows (Secret Key + QR Code) */}
       <QrSyncPanel

@@ -1,11 +1,13 @@
 import React, {useMemo, useState} from 'react';
 import {
+  ArrowUpCircle,
   BookMarked,
   BookOpen,
   ClipboardCheck,
   Cloud,
   CloudOff,
   Compass,
+  Download,
   Flame,
   Languages,
   Layers,
@@ -30,6 +32,7 @@ import {SettingsNotificationsView} from './components/SettingsNotificationsView'
 import {WorkbookExercisesView} from './components/WorkbookExercisesView';
 import {ALL_CHARACTERS} from './data/japaneseCurriculum';
 import {getPlayerRank, useAppStore} from './hooks/useAppStore';
+import {useAppUpdater} from './hooks/useAppUpdater';
 import {
   ActiveTab,
   ExerciseItem,
@@ -52,6 +55,7 @@ interface ActiveSessionState {
 
 export default function App() {
   const store = useAppStore();
+  const updater = useAppUpdater();
   const [activeTab, setActiveTab] = useState<ActiveTab>('learn');
   const [openImportInitially, setOpenImportInitially] = useState(false);
   const [session, setSession] = useState<ActiveSessionState | null>(null);
@@ -196,8 +200,8 @@ export default function App() {
       mobileLabel: 'Réglages',
       icon: Settings,
       badge:
-        store.unreadNotificationsCount > 0
-          ? store.unreadNotificationsCount
+        store.unreadNotificationsCount + (updater.hasUpdate ? 1 : 0) > 0
+          ? store.unreadNotificationsCount + (updater.hasUpdate ? 1 : 0)
           : undefined,
     },
   ];
@@ -399,6 +403,67 @@ export default function App() {
 
         {/* Central Content Area */}
         <main className="min-w-0 flex-1">
+          {updater.hasUpdate &&
+            !updater.bannerDismissed &&
+            updater.latestRelease &&
+            activeTab !== 'settings' && (
+              <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3.5 text-emerald-950 sm:flex-row sm:items-center sm:justify-between dark:border-emerald-800/80 dark:bg-emerald-950/60 dark:text-emerald-100">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <ArrowUpCircle className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <div className="min-w-0 text-xs sm:text-sm">
+                    <div className="font-semibold">
+                      Mise à jour disponible : {updater.latestRelease.tagName}{' '}
+                      <span className="font-mono text-xs font-normal text-emerald-700 dark:text-emerald-300">
+                        (actuelle : v{updater.currentVersion})
+                      </span>
+                    </div>
+                    {updater.status === 'downloading' && updater.progress ? (
+                      <div className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300">
+                        Téléchargement en cours… {updater.progress.percent}%
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300">
+                        Une nouvelle release GitHub est prête à être installée.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={
+                      updater.status === 'downloading' ||
+                      updater.status === 'installing'
+                    }
+                    onClick={() => void updater.installUpdate()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {updater.status === 'downloading'
+                        ? 'Téléchargement…'
+                        : 'Mettre à jour'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('settings')}
+                    className="inline-flex min-h-[38px] items-center rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 whitespace-nowrap dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-slate-800"
+                  >
+                    Paramètres
+                  </button>
+                  <button
+                    type="button"
+                    onClick={updater.dismissBanner}
+                    aria-label="Masquer la bannière de mise à jour"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
           {store.cloudSync.errorMessage && activeTab !== 'settings' && (
             <div className="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
               <span>{store.cloudSync.errorMessage}</span>
@@ -509,6 +574,7 @@ export default function App() {
               progress={store.progress}
               dueFlashcardsCount={store.dueFlashcardsCount}
               cloudSync={store.cloudSync}
+              updater={updater}
               onCreateNewSyncKey={store.createNewSyncKey}
               onConnectWithSyncKey={store.connectWithSyncKey}
               onDisconnectSync={store.disconnectSync}

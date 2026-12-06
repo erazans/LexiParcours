@@ -6,7 +6,22 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const pkgPath = path.resolve(__dirname, 'package.json');
+  const pkgJson = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
+    version?: string;
+  };
+  const appVersion = pkgJson.version || '1.0.0';
+  const githubRepo = (
+    process.env.VITE_GITHUB_REPO ||
+    process.env.GITHUB_REPOSITORY ||
+    ''
+  ).trim();
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __GITHUB_REPO__: JSON.stringify(githubRepo),
+    },
     plugins: [
       react(),
       tailwindcss(),
