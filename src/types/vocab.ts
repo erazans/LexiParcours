@@ -190,6 +190,7 @@ export type ActiveTab =
   | 'learn'
   | 'kana-kanji'
   | 'grammar'
+  | 'exercises'
   | 'flashcards'
   | 'lists'
   | 'settings';

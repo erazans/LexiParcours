@@ -2,6 +2,7 @@ import React, {useMemo, useState} from 'react';
 import {
   BookMarked,
   BookOpen,
+  ClipboardCheck,
   Cloud,
   CloudOff,
   Compass,
@@ -26,6 +27,7 @@ import {
   PWAInstallButton,
 } from './components/PWAInstallButton';
 import {SettingsNotificationsView} from './components/SettingsNotificationsView';
+import {WorkbookExercisesView} from './components/WorkbookExercisesView';
 import {ALL_CHARACTERS} from './data/japaneseCurriculum';
 import {getPlayerRank, useAppStore} from './hooks/useAppStore';
 import {
@@ -173,6 +175,12 @@ export default function App() {
       label: 'Grammaire',
       mobileLabel: 'Gramm.',
       icon: BookOpen,
+    },
+    {
+      id: 'exercises',
+      label: 'Exercices',
+      mobileLabel: 'Exos',
+      icon: ClipboardCheck,
     },
     {
       id: 'flashcards',
@@ -443,6 +451,18 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'exercises' && (
+            <WorkbookExercisesView
+              soundEnabled={store.progress.soundEffectsEnabled}
+              onOpenGrammar={() => setActiveTab('grammar')}
+              onOpenLessonVocab={(vocabListId) => {
+                store.setActiveListId(vocabListId);
+                setOpenImportInitially(false);
+                setActiveTab('lists');
+              }}
+            />
+          )}
+
           {activeTab === 'flashcards' && (
             <FlashcardsView
               allDecks={store.allDecks}
@@ -605,7 +625,7 @@ export default function App() {
         aria-label="Navigation mobile"
         className="fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe px-safe lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
-        <div className="grid h-16 grid-cols-6 items-center">
+        <div className="grid h-16 grid-cols-7 items-center">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -617,7 +637,7 @@ export default function App() {
                   setOpenImportInitially(false);
                   setActiveTab(item.id);
                 }}
-                className={`flex h-full flex-col items-center justify-center gap-1 px-0.5 transition-colors whitespace-nowrap ${
+                className={`flex h-full min-w-0 flex-col items-center justify-center gap-1 px-0.5 transition-colors whitespace-nowrap ${
                   active
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : 'text-slate-500 dark:text-slate-400'
@@ -630,7 +650,7 @@ export default function App() {
                       : 'text-slate-400 dark:text-slate-500'
                   }`}
                 />
-                <span className="text-[10px] font-semibold tracking-tight sm:text-[11px]">
+                <span className="truncate text-[9.5px] font-semibold tracking-tight sm:text-[11px]">
                   {item.mobileLabel}
                 </span>
               </button>
