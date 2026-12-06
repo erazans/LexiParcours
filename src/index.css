@@ -12,6 +12,11 @@
   html {
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
   }
 
   html.dark {

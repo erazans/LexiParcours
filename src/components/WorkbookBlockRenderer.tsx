@@ -70,12 +70,12 @@ export const BracketChoice: React.FC<BracketChoiceProps> = ({
   readOnly = false,
 }) => {
   return (
-    <span className="inline-flex items-stretch align-middle mx-1.5 my-0.5">
+    <span className="inline-flex max-w-full items-stretch align-middle mx-1.5 my-0.5">
       <span
         aria-hidden="true"
-        className="w-2 rounded-l-xs border-y-2 border-l-2 border-slate-400 dark:border-slate-500"
+        className="w-2 shrink-0 rounded-l-xs border-y-2 border-l-2 border-slate-400 dark:border-slate-500"
       />
-      <span className="flex flex-col gap-1 px-1.5 py-1">
+      <span className="flex min-w-0 flex-col gap-1 px-1.5 py-1">
         {options.map((opt, idx) => {
           const optionIndex = idx as 0 | 1;
           const isSelected = selectedIndex === optionIndex;
@@ -113,7 +113,7 @@ export const BracketChoice: React.FC<BracketChoiceProps> = ({
             return (
               <span
                 key={idx}
-                className={`inline-flex items-center justify-center rounded-full border-2 font-jp whitespace-nowrap ${sizeClass} ${style}`}
+                className={`inline-flex max-w-full items-center justify-center rounded-full border-2 text-center font-jp break-words sm:whitespace-nowrap ${sizeClass} ${style}`}
               >
                 {opt}
               </span>
@@ -126,7 +126,7 @@ export const BracketChoice: React.FC<BracketChoiceProps> = ({
               type="button"
               aria-pressed={isSelected}
               onClick={() => onSelect?.(optionIndex)}
-              className={`inline-flex items-center justify-center rounded-full border-2 font-jp transition-colors whitespace-nowrap ${sizeClass} ${style}`}
+              className={`inline-flex max-w-full items-center justify-center rounded-full border-2 text-center font-jp transition-colors break-words sm:whitespace-nowrap ${sizeClass} ${style}`}
             >
               {opt}
             </button>
@@ -135,7 +135,7 @@ export const BracketChoice: React.FC<BracketChoiceProps> = ({
       </span>
       <span
         aria-hidden="true"
-        className="w-2 rounded-r-xs border-y-2 border-r-2 border-slate-400 dark:border-slate-500"
+        className="w-2 shrink-0 rounded-r-xs border-y-2 border-r-2 border-slate-400 dark:border-slate-500"
       />
     </span>
   );
@@ -654,7 +654,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
 
         {block.image && !brokenImages[block.image] && (
           <div className="mt-5 flex justify-center">
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-700">
+            <div className="max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-700">
               <img
                 src={resolveImage(block.image)}
                 alt={block.imageAlt || block.title || 'Illustration exercice'}
@@ -662,7 +662,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                 onError={() =>
                   setBrokenImages((prev) => ({...prev, [block.image!]: true}))
                 }
-                className="mx-auto max-h-[420px] w-auto object-contain"
+                className="mx-auto max-h-[420px] max-w-full w-auto object-contain"
               />
             </div>
           </div>
@@ -1662,7 +1662,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
         {/* Optional Block Illustration */}
         {block.image && !brokenImages[block.image] && (
           <div className="mt-4 flex justify-center">
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-700">
+            <div className="max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-700">
               <img
                 src={resolveImage(block.image)}
                 alt={block.imageAlt || block.title || 'Illustration exercice'}
@@ -1670,7 +1670,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                 onError={() =>
                   setBrokenImages((prev) => ({...prev, [block.image!]: true}))
                 }
-                className="mx-auto max-h-[380px] w-auto object-contain"
+                className="mx-auto max-h-[380px] max-w-full w-auto object-contain"
               />
             </div>
           </div>
@@ -1915,7 +1915,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 max-w-full space-y-5">
       {sheet.blocks.map(renderBlock)}
 
       {/* Action Bar */}

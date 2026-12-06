@@ -1,10 +1,259 @@
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 
 const androidRoot = path.resolve('android');
 if (!fs.existsSync(androidRoot)) {
   console.error('android/ directory not found. Run `npx cap add android` first.');
   process.exit(1);
+}
+
+// --- Pure-Node PNG decode / area-average resize / encode helpers (zero external deps) ---
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+function decodePngRgba(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (buf.length < 33 || !buf.subarray(0, 8).equals(pngSig)) {
+    throw new Error(`Invalid PNG signature: ${filePath}`);
+  }
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  const bitDepth = buf[24];
+  const colorType = buf[25];
+  if (bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
+    throw new Error(`Unsupported PNG format (bitDepth=${bitDepth}, colorType=${colorType}) in ${filePath}`);
+  }
+  const bpp = colorType === 6 ? 4 : 3;
+  const idatChunks = [];
+  let offset = 8;
+  while (offset + 12 <= buf.length) {
+    const len = buf.readUInt32BE(offset);
+    const type = buf.toString('ascii', offset + 4, offset + 8);
+    if (type === 'IDAT') {
+      idatChunks.push(buf.subarray(offset + 8, offset + 8 + len));
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const stride = width * bpp;
+  const unpacked = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const rowIn = y * (stride + 1) + 1;
+    const rowOut = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? unpacked[rowOut + x - bpp] : 0;
+      const b = y > 0 ? unpacked[rowOut - stride + x] : 0;
+      const c = x >= bpp && y > 0 ? unpacked[rowOut - stride + x - bpp] : 0;
+      const v = raw[rowIn + x];
+      let out = v;
+      if (filter === 1) out = (v + a) & 255;
+      else if (filter === 2) out = (v + b) & 255;
+      else if (filter === 3) out = (v + ((a + b) >> 1)) & 255;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        out = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+      unpacked[rowOut + x] = out;
+    }
+  }
+  if (bpp === 4) {
+    return {width, height, rgba: unpacked};
+  }
+  const rgba = Buffer.alloc(width * height * 4);
+  for (let i = 0, j = 0; i < unpacked.length; i += 3, j += 4) {
+    rgba[j] = unpacked[i];
+    rgba[j + 1] = unpacked[i + 1];
+    rgba[j + 2] = unpacked[i + 2];
+    rgba[j + 3] = 255;
+  }
+  return {width, height, rgba};
+}
+
+function resizeRgba(src, srcW, srcH, dstW, dstH, {circleMask = false} = {}) {
+  const dst = Buffer.alloc(dstW * dstH * 4);
+  const scaleX = srcW / dstW;
+  const scaleY = srcH / dstH;
+  const cx = dstW / 2;
+  const cy = dstH / 2;
+  const radius = Math.min(dstW, dstH) / 2;
+
+  for (let dy = 0; dy < dstH; dy++) {
+    const sy0 = dy * scaleY;
+    const sy1 = Math.min(srcH, (dy + 1) * scaleY);
+    const iy0 = Math.floor(sy0);
+    const iy1 = Math.min(srcH - 1, Math.ceil(sy1) - 1);
+
+    for (let dx = 0; dx < dstW; dx++) {
+      const sx0 = dx * scaleX;
+      const sx1 = Math.min(srcW, (dx + 1) * scaleX);
+      const ix0 = Math.floor(sx0);
+      const ix1 = Math.min(srcW - 1, Math.ceil(sx1) - 1);
+
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let sumA = 0;
+      let totalWeight = 0;
+
+      for (let sy = iy0; sy <= iy1; sy++) {
+        const wy = Math.min(sy + 1, sy1) - Math.max(sy, sy0);
+        if (wy <= 0) continue;
+        for (let sx = ix0; sx <= ix1; sx++) {
+          const wx = Math.min(sx + 1, sx1) - Math.max(sx, sx0);
+          if (wx <= 0) continue;
+          const w = wx * wy;
+          const idx = (sy * srcW + sx) * 4;
+          const a = src[idx + 3] / 255;
+          sumR += src[idx] * a * w;
+          sumG += src[idx + 1] * a * w;
+          sumB += src[idx + 2] * a * w;
+          sumA += a * w;
+          totalWeight += w;
+        }
+      }
+
+      const outIdx = (dy * dstW + dx) * 4;
+      let alpha = totalWeight > 0 ? sumA / totalWeight : 0;
+      if (alpha > 0) {
+        dst[outIdx] = Math.min(255, Math.round(sumR / sumA));
+        dst[outIdx + 1] = Math.min(255, Math.round(sumG / sumA));
+        dst[outIdx + 2] = Math.min(255, Math.round(sumB / sumA));
+      }
+
+      if (circleMask) {
+        const dist = Math.hypot(dx + 0.5 - cx, dy + 0.5 - cy);
+        const edge = Math.max(0, Math.min(1, radius - dist + 0.5));
+        alpha *= edge;
+      }
+      dst[outIdx + 3] = Math.min(255, Math.round(alpha * 255));
+    }
+  }
+  return dst;
+}
+
+function encodePngRgba(rgba, width, height) {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0; // compression
+  ihdr[11] = 0; // filter
+  ihdr[12] = 0; // interlace
+
+  const stride = width * 4;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0; // None filter
+    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  }
+  const compressed = zlib.deflateSync(raw, {level: 9});
+  return Buffer.concat([
+    sig,
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', compressed),
+    makePngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function applyLauncherIcons(resRoot) {
+  const standardIconPath = path.resolve('public/pwa-512x512.png');
+  const maskableIconPath = path.resolve('public/pwa-maskable-512x512.png');
+  if (!fs.existsSync(standardIconPath)) {
+    console.warn('Skipping Android launcher icon sync: public/pwa-512x512.png not found.');
+    return;
+  }
+
+  const standardImg = decodePngRgba(standardIconPath);
+  const maskableImg = fs.existsSync(maskableIconPath)
+    ? decodePngRgba(maskableIconPath)
+    : standardImg;
+
+  // Match the exact emerald background color from the Windows icon
+  const bgValuesDir = path.join(resRoot, 'values');
+  fs.mkdirSync(bgValuesDir, {recursive: true});
+  fs.writeFileSync(
+    path.join(bgValuesDir, 'ic_launcher_background.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#059669</color>\n</resources>\n`,
+    'utf8',
+  );
+
+  const anyDpiDir = path.join(resRoot, 'mipmap-anydpi-v26');
+  fs.mkdirSync(anyDpiDir, {recursive: true});
+  const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n`;
+  fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
+  fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
+
+  const densities = [
+    {name: 'mdpi', legacy: 48, foreground: 108},
+    {name: 'hdpi', legacy: 72, foreground: 162},
+    {name: 'xhdpi', legacy: 96, foreground: 216},
+    {name: 'xxhdpi', legacy: 144, foreground: 324},
+    {name: 'xxxhdpi', legacy: 192, foreground: 432},
+  ];
+
+  for (const d of densities) {
+    const dir = path.join(resRoot, `mipmap-${d.name}`);
+    fs.mkdirSync(dir, {recursive: true});
+
+    for (const stale of ['ic_launcher.webp', 'ic_launcher_round.webp', 'ic_launcher_foreground.webp']) {
+      const stalePath = path.join(dir, stale);
+      if (fs.existsSync(stalePath)) {
+        fs.unlinkSync(stalePath);
+      }
+    }
+
+    const legacyRgba = resizeRgba(standardImg.rgba, standardImg.width, standardImg.height, d.legacy, d.legacy);
+    fs.writeFileSync(path.join(dir, 'ic_launcher.png'), encodePngRgba(legacyRgba, d.legacy, d.legacy));
+
+    const roundRgba = resizeRgba(maskableImg.rgba, maskableImg.width, maskableImg.height, d.legacy, d.legacy, {
+      circleMask: true,
+    });
+    fs.writeFileSync(path.join(dir, 'ic_launcher_round.png'), encodePngRgba(roundRgba, d.legacy, d.legacy));
+
+    const fgRgba = resizeRgba(maskableImg.rgba, maskableImg.width, maskableImg.height, d.foreground, d.foreground);
+    fs.writeFileSync(
+      path.join(dir, 'ic_launcher_foreground.png'),
+      encodePngRgba(fgRgba, d.foreground, d.foreground),
+    );
+  }
+  console.log('Generated Android launcher icons (mdpi..xxxhdpi + adaptive v26) matching Windows icon.');
 }
 
 // 0. Sync Android versionName & monotonic versionCode from package.json
@@ -27,6 +276,9 @@ if (fs.existsSync(appGradlePath)) {
   fs.writeFileSync(appGradlePath, gradle, 'utf8');
   console.log(`Synced android/app/build.gradle -> versionName="${appVersion}", versionCode=${versionCode}`);
 }
+
+// 0b. Replace default Capacitor launcher icons with the LexiParcours Windows app icon
+applyLauncherIcons(path.join(androidRoot, 'app/src/main/res'));
 
 // 1. Patch res/values/styles.xml and res/values-v28/styles.xml for pure-black status bar & cutout protection
 const valuesDir = path.join(androidRoot, 'app/src/main/res/values');

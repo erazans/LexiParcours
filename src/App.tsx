@@ -5,7 +5,6 @@ import {
   BookOpen,
   ClipboardCheck,
   Cloud,
-  CloudOff,
   Compass,
   Download,
   Flame,
@@ -206,6 +205,10 @@ export default function App() {
     },
   ];
 
+  const mobileNavItems = navItems.filter((item) => item.id !== 'settings');
+  const settingsBadgeCount =
+    store.unreadNotificationsCount + (updater.hasUpdate ? 1 : 0);
+
   if (session) {
     return (
       <div className="min-h-screen bg-[#F7F9FB] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -236,7 +239,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F9FB] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-screen overflow-x-clip bg-[#F7F9FB] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Solid black safe-area bar for Android/iOS status bar & camera cutout */}
       <div
         aria-hidden="true"
@@ -244,12 +247,12 @@ export default function App() {
       />
       {/* Mobile / Android Compact Top Bar (54px) */}
       <header className="sticky top-safe z-30 border-b border-slate-200 bg-white/95 px-safe backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="flex h-[54px] items-center justify-between gap-3 px-4">
+        <div className="flex h-[54px] items-center justify-between gap-2 px-4">
           <span className="font-display text-lg font-extrabold tracking-tight text-emerald-700 whitespace-nowrap shrink-0 dark:text-emerald-400">
             LexiParcours
           </span>
 
-          <div className="flex items-center gap-3 font-mono text-xs font-semibold tabular-nums shrink-0">
+          <div className="flex items-center gap-2.5 font-mono text-xs font-semibold tabular-nums shrink-0">
             <span className="inline-flex items-center gap-1 text-amber-600 whitespace-nowrap dark:text-amber-400">
               <Flame className="h-4 w-4 fill-amber-500 text-amber-500 shrink-0" />
               {store.progress.streakDays}j
@@ -258,26 +261,6 @@ export default function App() {
               <Zap className="h-4 w-4 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
               {store.progress.xp} XP
             </span>
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              aria-label={
-                store.cloudSync.connected
-                  ? 'Synchronisation cloud chiffrée active'
-                  : 'Configurer la synchronisation par clé secrète et QR Code'
-              }
-              className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
-                store.cloudSync.connected
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-              }`}
-            >
-              {store.cloudSync.connected ? (
-                <Cloud className="h-4 w-4" />
-              ) : (
-                <CloudOff className="h-4 w-4" />
-              )}
-            </button>
             <button
               type="button"
               onClick={toggleTheme}
@@ -292,6 +275,29 @@ export default function App() {
                 <Sun className="h-4 w-4" />
               ) : (
                 <Moon className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenImportInitially(false);
+                setActiveTab('settings');
+              }}
+              aria-label="Ouvrir les paramètres"
+              className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+                activeTab === 'settings'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-400'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              <Settings className="h-4 w-4" />
+              {settingsBadgeCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 font-mono text-[10px] font-bold text-white"
+                >
+                  {settingsBadgeCount}
+                </span>
               )}
             </button>
           </div>
@@ -689,10 +695,10 @@ export default function App() {
       {/* Mobile / Android Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Navigation mobile"
-        className="fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe px-safe lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="fixed inset-x-0 bottom-0 z-40 w-full max-w-[100vw] border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe px-safe lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
-        <div className="grid h-16 grid-cols-7 items-center">
-          {navItems.map((item) => {
+        <div className="grid h-16 w-full grid-cols-6 items-center">
+          {mobileNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -716,7 +722,7 @@ export default function App() {
                       : 'text-slate-400 dark:text-slate-500'
                   }`}
                 />
-                <span className="truncate text-[9.5px] font-semibold tracking-tight sm:text-[11px]">
+                <span className="max-w-full truncate text-[10px] font-semibold tracking-tight sm:text-[11px]">
                   {item.mobileLabel}
                 </span>
               </button>

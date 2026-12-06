@@ -213,13 +213,13 @@ const BracketChoice: React.FC<BracketChoiceProps> = ({
   readOnly = false,
 }) => {
   return (
-    <span className="inline-flex items-stretch align-middle mx-1.5">
+    <span className="inline-flex max-w-full items-stretch align-middle mx-1.5">
       {/* Left square bracket */}
       <span
         aria-hidden="true"
-        className="w-2 rounded-l-xs border-y-2 border-l-2 border-slate-400 dark:border-slate-500"
+        className="w-2 shrink-0 rounded-l-xs border-y-2 border-l-2 border-slate-400 dark:border-slate-500"
       />
-      <span className="flex flex-col gap-1 px-1.5 py-1">
+      <span className="flex min-w-0 flex-col gap-1 px-1.5 py-1">
         {options.map((opt, idx) => {
           const optionIndex = idx as 0 | 1;
           const isSelected = selectedIndex === optionIndex;
@@ -257,7 +257,7 @@ const BracketChoice: React.FC<BracketChoiceProps> = ({
             return (
               <span
                 key={idx}
-                className={`inline-flex items-center justify-center rounded-full border-2 font-jp whitespace-nowrap ${sizeClass} ${style}`}
+                className={`inline-flex max-w-full items-center justify-center rounded-full border-2 text-center font-jp break-words sm:whitespace-nowrap ${sizeClass} ${style}`}
               >
                 {opt}
               </span>
@@ -270,7 +270,7 @@ const BracketChoice: React.FC<BracketChoiceProps> = ({
               type="button"
               aria-pressed={isSelected}
               onClick={() => onSelect?.(optionIndex)}
-              className={`inline-flex items-center justify-center rounded-full border-2 font-jp transition-colors whitespace-nowrap ${sizeClass} ${style}`}
+              className={`inline-flex max-w-full items-center justify-center rounded-full border-2 text-center font-jp transition-colors break-words sm:whitespace-nowrap ${sizeClass} ${style}`}
             >
               {opt}
             </button>
@@ -280,7 +280,7 @@ const BracketChoice: React.FC<BracketChoiceProps> = ({
       {/* Right square bracket */}
       <span
         aria-hidden="true"
-        className="w-2 rounded-r-xs border-y-2 border-r-2 border-slate-400 dark:border-slate-500"
+        className="w-2 shrink-0 rounded-r-xs border-y-2 border-r-2 border-slate-400 dark:border-slate-500"
       />
     </span>
   );
@@ -752,7 +752,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 max-w-full space-y-6">
       {/* Header: Lesson Dropdown + Exercise Number Selector */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
         {/* Top Row: Lesson Dropdown + Prev/Next Lesson */}
@@ -923,13 +923,13 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
             {/* Exact PDF Illustration */}
             <div className="mt-5 flex justify-center">
               {!img1Error ? (
-                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-700">
+                <div className="max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-700">
                   <img
                     src={occupationsImgSrc}
                     alt="Illustration de l'exercice 1-1 : れい (banquier), ① さとう (employée d'entreprise), ② すずき (professeur), ③ たろう (élève), ④ ワン (médecin)"
                     referrerPolicy="no-referrer"
                     onError={() => setImg1Error(true)}
-                    className="mx-auto max-h-60 w-auto object-contain"
+                    className="mx-auto max-h-60 max-w-full w-auto object-contain"
                   />
                 </div>
               ) : (
@@ -1080,7 +1080,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 font-jp text-sm font-medium text-slate-900 sm:text-base dark:text-slate-100">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-2 font-jp text-sm font-medium text-slate-900 sm:text-base dark:text-slate-100">
                         <span className="mr-1 font-bold text-slate-600 dark:text-slate-400">
                           {item.marker}
                         </span>
@@ -1120,7 +1120,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                                 }))
                               }
                               placeholder={seg.blank.placeholder}
-                              className={`min-h-[40px] rounded-lg border px-2.5 py-1 font-jp text-sm font-semibold focus:outline-none sm:text-base ${
+                              className={`min-h-[40px] max-w-full rounded-lg border px-2.5 py-1 font-jp text-sm font-semibold focus:outline-none sm:text-base ${
                                 seg.blank.widthClass ?? 'w-44'
                               } ${
                                 seg.blank.isParticleBox
@@ -1272,7 +1272,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                           setState((prev) => ({...prev, s1p3Rows: nextRows}));
                         }}
                         placeholder="Nom (ex. さとう)"
-                        className="min-h-[40px] w-36 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 font-jp text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
+                        className="min-h-[40px] w-36 max-w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 font-jp text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
                       />
                       <span className="ml-1.5 font-semibold text-slate-900 dark:text-slate-100">
                         さん
@@ -1308,7 +1308,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                           setState((prev) => ({...prev, s1p3Rows: nextRows}));
                         }}
                         placeholder="profession…"
-                        className="min-h-[40px] w-44 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 font-jp text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
+                        className="min-h-[40px] w-44 max-w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 font-jp text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
                       />
                       <span className="ml-1.5 font-semibold text-slate-900 dark:text-slate-100">
                         です。
@@ -1932,7 +1932,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
       )}
 
       {/* Bottom Sheet Pagination */}
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:gap-3 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <button
           type="button"
           disabled={currentSheetIndex <= 0}
@@ -1940,14 +1940,16 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
             const prev = currentLessonSheets[currentSheetIndex - 1];
             if (prev) setActiveSheet(prev.id);
           }}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 sm:gap-2 sm:px-4 sm:text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
           <ChevronLeft className="h-4 w-4 shrink-0" />
-          <span>Fiche précédente</span>
+          <span className="sm:hidden">Précédente</span>
+          <span className="hidden sm:inline">Fiche précédente</span>
         </button>
 
-        <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
-          Fiche {currentSheetIndex + 1} / {currentLessonSheets.length}
+        <span className="min-w-0 truncate text-center font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+          <span className="hidden sm:inline">Fiche </span>
+          {currentSheetIndex + 1} / {currentLessonSheets.length}
         </span>
 
         <button
@@ -1957,9 +1959,10 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
             const next = currentLessonSheets[currentSheetIndex + 1];
             if (next) setActiveSheet(next.id);
           }}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 sm:gap-2 sm:px-4 sm:text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
-          <span>Fiche suivante</span>
+          <span className="sm:hidden">Suivante</span>
+          <span className="hidden sm:inline">Fiche suivante</span>
           <ChevronRight className="h-4 w-4 shrink-0" />
         </button>
       </div>
