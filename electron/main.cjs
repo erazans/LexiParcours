@@ -147,7 +147,8 @@ function isTrustedGitHubUrl(rawUrl) {
     return (
       host === 'github.com' ||
       host === 'api.github.com' ||
-      host.endsWith('.githubusercontent.com')
+      host.endsWith('.githubusercontent.com') ||
+      /^github-production-release-asset-[a-z0-9-]+\.s3\.amazonaws\.com$/.test(host)
     );
   } catch {
     return false;
@@ -168,31 +169,118 @@ function isTrustedSender(event) {
   }
 }
 
-async function fetchWithValidatedRedirects(initialUrl, maxRedirects = 5) {
-  let currentUrl = initialUrl;
-  for (let hop = 0; hop <= maxRedirects; hop++) {
-    if (!isTrustedGitHubUrl(currentUrl)) {
-      throw new Error('URL de mise à jour non autorisée (domaine GitHub requis).');
-    }
-    const resp = await net.fetch(currentUrl, {
-      bypassCustomProtocolHandlers: true,
-      redirect: 'manual',
-      headers: {
-        'User-Agent': 'LexiParcours-Updater/1.0',
-        Accept: 'application/octet-stream, */*',
-      },
-    });
-    if (resp.status >= 300 && resp.status < 400) {
-      const location = resp.headers.get('location');
-      if (!location) {
-        throw new Error('Redirection invalide lors du téléchargement.');
+function downloadGitHubAssetToFile(initialUrl, destPath, sendProgress) {
+  return new Promise((resolve, reject) => {
+    const MAX_BYTES = 350 * 1024 * 1024;
+    const MAX_REDIRECTS = 6;
+    let redirectCount = 0;
+    let currentUrl = initialUrl;
+    let fileStream = null;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      if (fileStream && !fileStream.destroyed) {
+        fileStream.destroy();
       }
-      currentUrl = new URL(location, currentUrl).toString();
-      continue;
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    if (!isTrustedGitHubUrl(initialUrl)) {
+      fail(new Error('URL de mise à jour non autorisée (domaine GitHub requis).'));
+      return;
     }
-    return resp;
-  }
-  throw new Error('Trop de redirections lors du téléchargement.');
+
+    const request = net.request({
+      method: 'GET',
+      url: initialUrl,
+      redirect: 'manual',
+      partition: 'updater-download',
+    });
+    request.setHeader('User-Agent', 'LexiParcours-Updater/1.0');
+    request.setHeader('Accept', 'application/octet-stream, */*');
+
+    request.on('redirect', (_statusCode, _method, redirectUrl) => {
+      redirectCount += 1;
+      if (redirectCount > MAX_REDIRECTS) {
+        request.abort();
+        fail(new Error('Trop de redirections lors du téléchargement.'));
+        return;
+      }
+      let resolvedUrl = redirectUrl;
+      try {
+        resolvedUrl = new URL(redirectUrl, currentUrl).toString();
+      } catch {
+        // Handled by isTrustedGitHubUrl check below
+      }
+      if (!isTrustedGitHubUrl(resolvedUrl)) {
+        request.abort();
+        fail(new Error('Redirection vers un domaine non autorisé.'));
+        return;
+      }
+      currentUrl = resolvedUrl;
+      request.followRedirect();
+    });
+
+    request.on('response', (response) => {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        fail(new Error(`Échec du téléchargement (HTTP ${response.statusCode}).`));
+        return;
+      }
+
+      const rawLen = response.headers['content-length'];
+      const totalBytes = Number(Array.isArray(rawLen) ? rawLen[0] : rawLen || 0);
+      if (totalBytes > MAX_BYTES) {
+        request.abort();
+        fail(new Error('Fichier de mise à jour trop volumineux.'));
+        return;
+      }
+
+      fileStream = fs.createWriteStream(destPath);
+      let receivedBytes = 0;
+      let lastProgressAt = 0;
+
+      fileStream.on('error', (err) => {
+        request.abort();
+        fail(err);
+      });
+
+      response.on('data', (chunk) => {
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_BYTES) {
+          request.abort();
+          fail(new Error('Taille maximale dépassée.'));
+          return;
+        }
+        fileStream.write(chunk);
+        const now = Date.now();
+        if (now - lastProgressAt >= 100 || (totalBytes > 0 && receivedBytes >= totalBytes)) {
+          lastProgressAt = now;
+          sendProgress('downloading', receivedBytes, totalBytes);
+        }
+      });
+
+      response.on('error', (err) => {
+        fail(err);
+      });
+
+      response.on('end', () => {
+        sendProgress('downloading', receivedBytes, totalBytes || receivedBytes);
+        fileStream.end(() => {
+          if (settled) return;
+          settled = true;
+          resolve({receivedBytes, totalBytes: totalBytes || receivedBytes});
+        });
+      });
+    });
+
+    request.on('error', (err) => {
+      fail(err);
+    });
+
+    request.end();
+  });
 }
 
 function registerUpdaterIpc() {
@@ -247,42 +335,13 @@ function registerUpdaterIpc() {
 
     try {
       sendProgress('downloading', 0, 0);
-      const response = await fetchWithValidatedRedirects(downloadUrl);
-      if (!response.ok || !response.body) {
-        return {
-          ok: false,
-          error: `Échec du téléchargement (HTTP ${response.status}).`,
-        };
-      }
+      const {receivedBytes, totalBytes} = await downloadGitHubAssetToFile(
+        downloadUrl,
+        destPath,
+        sendProgress,
+      );
 
-      const totalBytes = Number(response.headers.get('content-length') || 0);
-      const MAX_BYTES = 350 * 1024 * 1024;
-      if (totalBytes > MAX_BYTES) {
-        return {ok: false, error: 'Fichier de mise à jour trop volumineux.'};
-      }
-
-      const fileStream = fs.createWriteStream(destPath);
-      const reader = response.body.getReader();
-      let receivedBytes = 0;
-
-      try {
-        while (true) {
-          const {done, value} = await reader.read();
-          if (done) break;
-          if (value) {
-            receivedBytes += value.byteLength;
-            if (receivedBytes > MAX_BYTES) {
-              throw new Error('Taille maximale dépassée.');
-            }
-            fileStream.write(Buffer.from(value));
-            sendProgress('downloading', receivedBytes, totalBytes);
-          }
-        }
-      } finally {
-        await new Promise((resolve) => fileStream.end(resolve));
-      }
-
-      sendProgress('installing', receivedBytes, totalBytes || receivedBytes);
+      sendProgress('installing', receivedBytes, totalBytes);
 
       const child = spawn(destPath, [], {
         detached: true,

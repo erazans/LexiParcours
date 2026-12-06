@@ -283,7 +283,8 @@ public class MainActivity extends BridgeActivity {
             String host = url.getHost().toLowerCase(Locale.ROOT);
             return host.equals("github.com")
                     || host.equals("api.github.com")
-                    || host.endsWith(".githubusercontent.com");
+                    || host.endsWith(".githubusercontent.com")
+                    || host.matches("^github-production-release-asset-[a-z0-9-]+\\\\.s3\\\\.amazonaws\\\\.com$");
         } catch (Exception e) {
             return false;
         }
