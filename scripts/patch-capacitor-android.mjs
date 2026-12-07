@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 
@@ -256,7 +257,22 @@ function applyLauncherIcons(resRoot) {
   console.log('Generated Android launcher icons (mdpi..xxxhdpi + adaptive v26) matching Windows icon.');
 }
 
-// 0. Sync Android versionName & monotonic versionCode from package.json
+// 0. Sync Android versionName, monotonic versionCode & deterministic debug signing keystore
+const FIXED_ANDROID_DEBUG_KEYSTORE_B64 =
+  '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';
+
+const debugKeystoreBuf = Buffer.from(FIXED_ANDROID_DEBUG_KEYSTORE_B64, 'base64');
+const appDebugKeystorePath = path.join(androidRoot, 'app/debug.keystore');
+fs.mkdirSync(path.dirname(appDebugKeystorePath), {recursive: true});
+fs.writeFileSync(appDebugKeystorePath, debugKeystoreBuf);
+try {
+  const userAndroidDir = path.join(os.homedir(), '.android');
+  fs.mkdirSync(userAndroidDir, {recursive: true});
+  fs.writeFileSync(path.join(userAndroidDir, 'debug.keystore'), debugKeystoreBuf);
+} catch {
+  // Ignore if homedir is read-only; android/app/debug.keystore is referenced directly in build.gradle
+}
+
 const pkgJson = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
 const appVersion = String(pkgJson.version || '1.0.0').replace(/^v/i, '');
 const versionParts = appVersion
@@ -273,8 +289,14 @@ if (fs.existsSync(appGradlePath)) {
   let gradle = fs.readFileSync(appGradlePath, 'utf8');
   gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
   gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${appVersion}"`);
+  if (!gradle.includes("storeFile file('debug.keystore')")) {
+    gradle = gradle.replace(
+      /android\s*\{/,
+      `android {\n    signingConfigs {\n        debug {\n            storeFile file('debug.keystore')\n        }\n    }`,
+    );
+  }
   fs.writeFileSync(appGradlePath, gradle, 'utf8');
-  console.log(`Synced android/app/build.gradle -> versionName="${appVersion}", versionCode=${versionCode}`);
+  console.log(`Synced android/app/build.gradle -> versionName="${appVersion}", versionCode=${versionCode} + deterministic debug.keystore`);
 }
 
 // 0b. Replace default Capacitor launcher icons with the LexiParcours Windows app icon
@@ -320,29 +342,17 @@ const stylesV28Xml = `<?xml version="1.0" encoding="utf-8"?>
 fs.writeFileSync(path.join(valuesV28Dir, 'styles.xml'), stylesV28Xml, 'utf8');
 console.log('Wrote android/app/src/main/res/values-v28/styles.xml');
 
-// Ensure FileProvider file_paths.xml allows serving cached APK updates
+// Ensure FileProvider file_paths.xml allows serving cached APK updates from all cache/files directories
 const filePathsXml = path.join(xmlDir, 'file_paths.xml');
-if (fs.existsSync(filePathsXml)) {
-  let xml = fs.readFileSync(filePathsXml, 'utf8');
-  if (!xml.includes('cache-path')) {
-    xml = xml.replace(
-      /<\/paths>/,
-      '    <cache-path name="updates_cache" path="." />\n</paths>',
-    );
-    fs.writeFileSync(filePathsXml, xml, 'utf8');
-    console.log('Patched android/app/src/main/res/xml/file_paths.xml with cache-path');
-  }
-} else {
-  fs.writeFileSync(
-    filePathsXml,
-    `<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-path name="my_images" path="." />\n    <cache-path name="updates_cache" path="." />\n</paths>\n`,
-    'utf8',
-  );
-  console.log('Created android/app/src/main/res/xml/file_paths.xml');
-}
+fs.writeFileSync(
+  filePathsXml,
+  `<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-path name="my_images" path="." />\n    <cache-path name="my_cache_images" path="." />\n    <cache-path name="updates_cache" path="updates/" />\n    <files-path name="my_files" path="." />\n    <external-files-path name="my_external_files" path="." />\n    <external-cache-path name="my_external_cache" path="." />\n</paths>\n`,
+  'utf8',
+);
+console.log('Wrote android/app/src/main/res/xml/file_paths.xml with complete FileProvider paths');
 
 // 2. Patch AndroidManifest.xml with CAMERA, RECORD_AUDIO, REQUEST_INSTALL_PACKAGES,
-//    POST_NOTIFICATIONS, RECEIVE_BOOT_COMPLETED, TTS_SERVICE query & daily reminder receivers
+//    POST_NOTIFICATIONS, RECEIVE_BOOT_COMPLETED, TTS_SERVICE & APK installer queries, and daily reminder receivers
 const manifestPath = path.join(androidRoot, 'app/src/main/AndroidManifest.xml');
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -396,6 +406,10 @@ if (fs.existsSync(manifestPath)) {
         '        <intent>\n' +
         '            <action android:name="android.intent.action.TTS_SERVICE" />\n' +
         '        </intent>\n' +
+        '        <intent>\n' +
+        '            <action android:name="android.intent.action.VIEW" />\n' +
+        '            <data android:mimeType="application/vnd.android.package-archive" />\n' +
+        '        </intent>\n' +
         '    </queries>\n\n    <application',
     );
     changed = true;
@@ -422,7 +436,7 @@ if (fs.existsSync(manifestPath)) {
 
   if (changed) {
     fs.writeFileSync(manifestPath, manifest, 'utf8');
-    console.log('Patched android/app/src/main/AndroidManifest.xml (permissions, TTS query & reminder receivers)');
+    console.log('Patched android/app/src/main/AndroidManifest.xml (permissions, TTS/APK queries & reminder receivers)');
   }
 }
 
@@ -684,9 +698,12 @@ const mainActivityJava = `package com.lexiparcours.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.Signature;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
@@ -711,6 +728,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -739,6 +757,7 @@ public class MainActivity extends BridgeActivity {
     private String pendingNotifTitle;
     private String pendingNotifBody;
     private boolean notificationPermissionRequestedOnce = false;
+    private volatile File pendingInstallApkFile = null;
 
     private TextToSpeech textToSpeech;
     private volatile boolean ttsReady = false;
@@ -757,6 +776,20 @@ public class MainActivity extends BridgeActivity {
         configureSystemBarsAndCutout();
         applySafeAreaInsets();
         configureWebViewPermissions();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        // If user just granted "Install unknown apps" in Android Settings, automatically resume installation
+        File pendingApk = pendingInstallApkFile;
+        if (pendingApk != null && pendingApk.exists()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                    || getPackageManager().canRequestPackageInstalls()) {
+                pendingInstallApkFile = null;
+                launchApkInstaller(pendingApk);
+            }
+        }
     }
 
     @Override
@@ -976,10 +1009,114 @@ public class MainActivity extends BridgeActivity {
             return host.equals("github.com")
                     || host.equals("api.github.com")
                     || host.endsWith(".githubusercontent.com")
-                    || host.matches("^github-production-release-asset-[a-z0-9-]+\\\\.s3\\\\.amazonaws\\\\.com$");
+                    || host.endsWith(".amazonaws.com");
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static boolean isValidZipApkFile(File file) {
+        if (file == null || !file.exists() || file.length() < 100 * 1024) {
+            return false;
+        }
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] header = new byte[4];
+            if (fis.read(header) != 4) return false;
+            return header[0] == 0x50
+                    && header[1] == 0x4B
+                    && header[2] == 0x03
+                    && header[3] == 0x04;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean hasSignatureConflictWithInstalledApp(File apkFile) {
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo installedInfo = pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+            PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_SIGNATURES);
+            if (installedInfo == null || archiveInfo == null) return false;
+            Signature[] installedSigs = installedInfo.signatures;
+            Signature[] archiveSigs = archiveInfo.signatures;
+            if (installedSigs == null || installedSigs.length == 0
+                    || archiveSigs == null || archiveSigs.length == 0) {
+                return false;
+            }
+            return !installedSigs[0].equals(archiveSigs[0]);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void launchApkInstaller(File readyApk) {
+        runOnUiThread(() -> {
+            try {
+                if (readyApk == null || !readyApk.exists()) {
+                    emitUpdateEvent("error", 0, 0, 0, "Fichier APK introuvable.");
+                    return;
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        && !getPackageManager().canRequestPackageInstalls()) {
+                    pendingInstallApkFile = readyApk;
+                    Intent permIntent = new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(permIntent);
+                    emitUpdateEvent(
+                            "error",
+                            100,
+                            readyApk.length(),
+                            readyApk.length(),
+                            "Activez « Autoriser depuis cette source » puis revenez en arrière : l'installation se lancera automatiquement.");
+                    return;
+                }
+
+                readyApk.setReadable(true, false);
+                boolean sigConflict = hasSignatureConflictWithInstalledApp(readyApk);
+
+                Uri apkUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        readyApk);
+
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.setClipData(ClipData.newRawUri("", apkUri));
+                installIntent.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
+                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+                List<ResolveInfo> resInfoList = getPackageManager().queryIntentActivities(
+                        installIntent,
+                        PackageManager.MATCH_DEFAULT_ONLY);
+                for (ResolveInfo resolveInfo : resInfoList) {
+                    if (resolveInfo.activityInfo != null && resolveInfo.activityInfo.packageName != null) {
+                        grantUriPermission(
+                                resolveInfo.activityInfo.packageName,
+                                apkUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    }
+                }
+
+                emitUpdateEvent("installing", 100, readyApk.length(), readyApk.length(), null);
+                startActivity(installIntent);
+
+                if (sigConflict) {
+                    emitUpdateEvent(
+                            "error",
+                            100,
+                            readyApk.length(),
+                            readyApk.length(),
+                            "Si Android affiche « Application non installée (conflit) », sauvegardez votre progression, désinstallez cette ancienne version une seule fois puis installez la v1.1.1 (les futures mises à jour utiliseront désormais une signature fixe).");
+                }
+            } catch (Exception ex) {
+                emitUpdateEvent("error", 0, 0, 0, "Impossible d'ouvrir l'installateur Android : " + ex.getMessage());
+            }
+        });
     }
 
     private static Locale resolveLocale(String rawLang) {
@@ -1380,38 +1517,44 @@ public class MainActivity extends BridgeActivity {
 
             new Thread(() -> {
                 HttpURLConnection conn = null;
+                File tmpFile = null;
                 File apkFile = null;
                 try {
                     emitUpdateEvent("downloading", 0, 0, 0, null);
                     String currentUrl = downloadUrl;
-                    for (int hop = 0; hop <= 5; hop++) {
-                        if (!isTrustedGitHubUrl(currentUrl)) {
-                            throw new SecurityException("Redirection vers un domaine non autorisé.");
-                        }
+                    for (int hop = 0; hop <= 8; hop++) {
                         URL url = new URL(currentUrl);
+                        if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                            throw new SecurityException("Redirection vers une URL non sécurisée refusée.");
+                        }
+                        if (hop == 0 && !isTrustedGitHubUrl(currentUrl)) {
+                            throw new SecurityException("Domaine GitHub initial non autorisé.");
+                        }
                         conn = (HttpURLConnection) url.openConnection();
                         conn.setInstanceFollowRedirects(false);
                         conn.setConnectTimeout(15000);
-                        conn.setReadTimeout(30000);
-                        conn.setRequestProperty("User-Agent", "LexiParcours-Android-Updater/1.0");
+                        conn.setReadTimeout(45000);
+                        conn.setRequestProperty("User-Agent", "LexiParcours-Android-Updater/1.1");
+                        conn.setRequestProperty("Accept", "application/octet-stream,*/*");
                         int code = conn.getResponseCode();
                         if (code >= 300 && code < 400) {
                             String location = conn.getHeaderField("Location");
                             conn.disconnect();
+                            conn = null;
                             if (location == null || location.isEmpty()) {
-                                throw new Exception("Redirection invalide.");
+                                throw new Exception("Redirection GitHub invalide.");
                             }
                             currentUrl = new URL(url, location).toString();
                             continue;
                         }
                         if (code != HttpURLConnection.HTTP_OK) {
-                            throw new Exception("Erreur HTTP " + code);
+                            throw new Exception("Erreur HTTP " + code + " lors du téléchargement de l'APK.");
                         }
                         break;
                     }
 
                     if (conn == null) {
-                        throw new Exception("Connexion impossible.");
+                        throw new Exception("Trop de redirections ou connexion impossible.");
                     }
 
                     String sanitized = (rawFileName == null ? "LexiParcours-Update.apk" : rawFileName)
@@ -1425,8 +1568,12 @@ public class MainActivity extends BridgeActivity {
                         updatesDir.mkdirs();
                     }
                     apkFile = new File(updatesDir, sanitized);
+                    tmpFile = new File(updatesDir, sanitized + ".part");
                     if (!apkFile.getCanonicalPath().startsWith(updatesDir.getCanonicalPath() + File.separator)) {
                         throw new SecurityException("Chemin de fichier invalide.");
+                    }
+                    if (tmpFile.exists()) {
+                        tmpFile.delete();
                     }
 
                     long totalBytes = conn.getContentLengthLong();
@@ -1434,7 +1581,7 @@ public class MainActivity extends BridgeActivity {
                     long received = 0;
 
                     try (InputStream in = conn.getInputStream();
-                         FileOutputStream out = new FileOutputStream(apkFile)) {
+                         FileOutputStream out = new FileOutputStream(tmpFile)) {
                         byte[] buf = new byte[16384];
                         int len;
                         int lastPct = -1;
@@ -1452,44 +1599,24 @@ public class MainActivity extends BridgeActivity {
                                 emitUpdateEvent("downloading", pct, received, totalBytes, null);
                             }
                         }
+                        out.flush();
                     }
 
-                    emitUpdateEvent("installing", 100, received, totalBytes > 0 ? totalBytes : received, null);
+                    if (!isValidZipApkFile(tmpFile)) {
+                        throw new Exception("Le fichier APK téléchargé est incomplet ou invalide.");
+                    }
 
-                    final File readyApk = apkFile;
-                    runOnUiThread(() -> {
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                                    && !getPackageManager().canRequestPackageInstalls()) {
-                                Intent permIntent = new Intent(
-                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        Uri.parse("package:" + getPackageName()));
-                                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(permIntent);
-                                emitUpdateEvent(
-                                        "error",
-                                        100,
-                                        0,
-                                        0,
-                                        "Autorisez l’installation depuis LexiParcours dans les réglages Android, puis relancez la mise à jour.");
-                                return;
-                            }
-
-                            Uri apkUri = FileProvider.getUriForFile(
-                                    MainActivity.this,
-                                    getPackageName() + ".fileprovider",
-                                    readyApk);
-                            Intent installIntent = new Intent(Intent.ACTION_VIEW);
-                            installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(installIntent);
-                        } catch (Exception ex) {
-                            emitUpdateEvent("error", 0, 0, 0, ex.getMessage());
-                        }
-                    });
-                } catch (Exception e) {
-                    if (apkFile != null && apkFile.exists()) {
+                    if (apkFile.exists()) {
                         apkFile.delete();
+                    }
+                    if (!tmpFile.renameTo(apkFile)) {
+                        apkFile = tmpFile;
+                    }
+
+                    launchApkInstaller(apkFile);
+                } catch (Exception e) {
+                    if (tmpFile != null && tmpFile.exists()) {
+                        tmpFile.delete();
                     }
                     emitUpdateEvent("error", 0, 0, 0, e.getMessage());
                 } finally {
