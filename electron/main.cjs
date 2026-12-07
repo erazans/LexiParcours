@@ -52,7 +52,8 @@ async function handleTtsRequest(urlObj) {
           Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
         },
       });
-      if (resp.ok) {
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (resp.ok && (ct.includes('audio') || ct.includes('octet-stream'))) {
         const buf = await resp.arrayBuffer();
         if (buf.byteLength > 200) {
           return new Response(buf, {

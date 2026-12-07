@@ -25,6 +25,37 @@ export interface AndroidUpdaterBridge {
   openExternalUrl: (url: string) => void;
 }
 
+export interface AndroidTtsEvent {
+  seqId: number;
+  type: 'start' | 'end' | 'error';
+}
+
+export interface AndroidTtsBridge {
+  speak: (
+    text: string,
+    lang: string,
+    rate: number,
+    fallbackRomaji: string,
+    seqId: number,
+  ) => boolean;
+  stop: () => void;
+  isAvailable: () => boolean;
+}
+
+export interface AndroidNotificationsBridge {
+  getPermissionStatus: () => 'granted' | 'denied' | 'default';
+  requestPermission: () => void;
+  showNotification: (title: string, body: string) => boolean;
+  scheduleDailyReminder: (
+    enabled: boolean,
+    hour: number,
+    minute: number,
+    title: string,
+    body: string,
+  ) => boolean;
+  openNotificationSettings: () => void;
+}
+
 declare global {
   const __APP_VERSION__: string;
   const __GITHUB_REPO__: string;
@@ -32,7 +63,13 @@ declare global {
   interface Window {
     lexiUpdater?: ElectronUpdaterBridge;
     LexiAndroidUpdater?: AndroidUpdaterBridge;
+    LexiAndroidTts?: AndroidTtsBridge;
+    LexiAndroidNotifications?: AndroidNotificationsBridge;
     __lexiAndroidUpdateEvent?: (event: NativeUpdateProgressEvent) => void;
+    __lexiAndroidTtsEvent?: (event: AndroidTtsEvent) => void;
+    __lexiAndroidNotificationPermission?: (
+      status: 'granted' | 'denied' | 'default',
+    ) => void;
     Capacitor?: {
       isNativePlatform?: () => boolean;
       getPlatform?: () => string;

@@ -205,8 +205,105 @@ export function getPlayerRank(xp: number): {
   return {level, title, currentLevelXp, nextLevelXp: xpPerLevel};
 }
 
+export function getSystemNotificationPermission():
+  | 'granted'
+  | 'denied'
+  | 'default'
+  | 'unsupported' {
+  if (typeof window === 'undefined') return 'unsupported';
+  if (window.LexiAndroidNotifications) {
+    try {
+      return window.LexiAndroidNotifications.getPermissionStatus();
+    } catch {
+      return 'default';
+    }
+  }
+  if ('Notification' in window) {
+    return Notification.permission;
+  }
+  return 'unsupported';
+}
+
+export function requestSystemNotificationPermission(): Promise<
+  'granted' | 'denied' | 'default' | 'unsupported'
+> {
+  if (typeof window === 'undefined') return Promise.resolve('unsupported');
+  if (window.LexiAndroidNotifications) {
+    try {
+      const current = window.LexiAndroidNotifications.getPermissionStatus();
+      if (current === 'granted') return Promise.resolve('granted');
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (status: 'granted' | 'denied' | 'default') => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeoutId);
+          resolve(status);
+        };
+        const timeoutId = window.setTimeout(() => {
+          try {
+            finish(window.LexiAndroidNotifications!.getPermissionStatus());
+          } catch {
+            finish('default');
+          }
+        }, 15000);
+
+        window.__lexiAndroidNotificationPermission = (status) => {
+          finish(status);
+        };
+        window.LexiAndroidNotifications!.requestPermission();
+      });
+    } catch {
+      return Promise.resolve('denied');
+    }
+  }
+  if ('Notification' in window) {
+    return Notification.requestPermission().catch(() => 'denied');
+  }
+  return Promise.resolve('unsupported');
+}
+
+export function syncNativeDailyReminder(
+  notifications: NotificationSettings,
+  dueFlashcardsCount: number,
+): void {
+  if (typeof window === 'undefined' || !window.LexiAndroidNotifications) return;
+  try {
+    const [rawH, rawM] = (notifications.dailyReminderTime || '19:00')
+      .split(':')
+      .map((n) => Number.parseInt(n, 10));
+    const hour = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 19;
+    const minute = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+    const body =
+      notifications.remindFlashcards && dueFlashcardsCount > 0
+        ? `Vous avez ${dueFlashcardsCount} cartes mémo prêtes à réviser. Maintenez votre série quotidienne !`
+        : notifications.remindStreak
+          ? 'C’est l’heure de votre session de japonais pour protéger votre série du jour !'
+          : 'Prenez 5 minutes pour pratiquer le japonais sur LexiParcours.';
+    window.LexiAndroidNotifications.scheduleDailyReminder(
+      Boolean(notifications.enabled),
+      hour,
+      minute,
+      'Rappel LexiParcours',
+      body,
+    );
+  } catch {
+    // Ignore native scheduler error
+  }
+}
+
 export function sendSystemNotification(title: string, body: string): boolean {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (window.LexiAndroidNotifications) {
+    try {
+      return Boolean(window.LexiAndroidNotifications.showNotification(title, body));
+    } catch {
+      return false;
+    }
+  }
+  if (!('Notification' in window)) {
     return false;
   }
   if (Notification.permission !== 'granted') {
@@ -420,6 +517,17 @@ export function useAppStore() {
     },
     [],
   );
+
+  // Sync Android native AlarmManager daily reminder whenever settings change
+  useEffect(() => {
+    syncNativeDailyReminder(progress.notifications, dueFlashcardsCount);
+  }, [
+    progress.notifications.enabled,
+    progress.notifications.dailyReminderTime,
+    progress.notifications.remindStreak,
+    progress.notifications.remindFlashcards,
+    dueFlashcardsCount,
+  ]);
 
   useEffect(() => {
     const checkReminder = () => {

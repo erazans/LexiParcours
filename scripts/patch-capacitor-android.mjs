@@ -341,7 +341,8 @@ if (fs.existsSync(filePathsXml)) {
   console.log('Created android/app/src/main/res/xml/file_paths.xml');
 }
 
-// 2. Patch AndroidManifest.xml to declare CAMERA, RECORD_AUDIO & REQUEST_INSTALL_PACKAGES permissions
+// 2. Patch AndroidManifest.xml with CAMERA, RECORD_AUDIO, REQUEST_INSTALL_PACKAGES,
+//    POST_NOTIFICATIONS, RECEIVE_BOOT_COMPLETED, TTS_SERVICE query & daily reminder receivers
 const manifestPath = path.join(androidRoot, 'app/src/main/AndroidManifest.xml');
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -372,21 +373,312 @@ if (fs.existsSync(manifestPath)) {
     changed = true;
   }
 
+  if (!manifest.includes('android.permission.POST_NOTIFICATIONS')) {
+    manifest = manifest.replace(
+      /<application/,
+      '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n\n    <application',
+    );
+    changed = true;
+  }
+
+  if (!manifest.includes('android.permission.RECEIVE_BOOT_COMPLETED')) {
+    manifest = manifest.replace(
+      /<application/,
+      '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n\n    <application',
+    );
+    changed = true;
+  }
+
+  if (!manifest.includes('android.intent.action.TTS_SERVICE')) {
+    manifest = manifest.replace(
+      /<application/,
+      '    <queries>\n' +
+        '        <intent>\n' +
+        '            <action android:name="android.intent.action.TTS_SERVICE" />\n' +
+        '        </intent>\n' +
+        '    </queries>\n\n    <application',
+    );
+    changed = true;
+  }
+
+  if (!manifest.includes('DailyReminderReceiver')) {
+    manifest = manifest.replace(
+      /<\/application>/,
+      '        <receiver\n' +
+        '            android:name=".DailyReminderReceiver"\n' +
+        '            android:exported="false" />\n' +
+        '        <receiver\n' +
+        '            android:name=".BootReminderReceiver"\n' +
+        '            android:exported="true">\n' +
+        '            <intent-filter>\n' +
+        '                <action android:name="android.intent.action.BOOT_COMPLETED" />\n' +
+        '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n' +
+        '            </intent-filter>\n' +
+        '        </receiver>\n' +
+        '    </application>',
+    );
+    changed = true;
+  }
+
   if (changed) {
     fs.writeFileSync(manifestPath, manifest, 'utf8');
-    console.log('Patched android/app/src/main/AndroidManifest.xml with CAMERA, RECORD_AUDIO & REQUEST_INSTALL_PACKAGES');
+    console.log('Patched android/app/src/main/AndroidManifest.xml (permissions, TTS query & reminder receivers)');
   }
 }
 
-// 3. Patch MainActivity.java for:
-//    - Solid pure-black notification/status bar + camera notch/punch-hole insets protection
-//    - Runtime CAMERA & RECORD_AUDIO WebView permission granting (for live QR Code sync scanner)
-//    - Native GitHub Release APK updater bridge (window.LexiAndroidUpdater) with strict HTTPS GitHub allowlist
-const mainActivityPath = path.join(
+// 3. Write native Android notification helper & broadcast receivers + MainActivity.java
+const javaPkgDir = path.join(
   androidRoot,
-  'app/src/main/java/com/lexiparcours/app/MainActivity.java',
+  'app/src/main/java/com/lexiparcours/app',
 );
-fs.mkdirSync(path.dirname(mainActivityPath), {recursive: true});
+fs.mkdirSync(javaPkgDir, {recursive: true});
+
+const dailyReminderHelperJava = `package com.lexiparcours.app;
+
+import android.app.AlarmManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.os.Build;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
+
+import java.util.Calendar;
+
+public final class DailyReminderHelper {
+
+    public static final String CHANNEL_ID = "lexiparcours_reminders";
+    private static final String CHANNEL_NAME = "Rappels LexiParcours";
+    private static final String CHANNEL_DESC = "Rappels quotidiens d'étude japonais et alertes de révision.";
+    private static final String PREFS_NAME = "lexiparcours_reminder_prefs";
+    private static final String KEY_ENABLED = "enabled";
+    private static final String KEY_HOUR = "hour";
+    private static final String KEY_MINUTE = "minute";
+    private static final String KEY_TITLE = "title";
+    private static final String KEY_BODY = "body";
+    private static final int DAILY_ALARM_REQUEST_CODE = 4201;
+    public static final int DAILY_NOTIFICATION_ID = 4201;
+
+    private DailyReminderHelper() {}
+
+    public static void ensureChannel(Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            NotificationChannel existing = nm.getNotificationChannel(CHANNEL_ID);
+            if (existing == null) {
+                NotificationChannel channel = new NotificationChannel(
+                        CHANNEL_ID,
+                        CHANNEL_NAME,
+                        NotificationManager.IMPORTANCE_HIGH);
+                channel.setDescription(CHANNEL_DESC);
+                channel.enableLights(true);
+                channel.setLightColor(Color.parseColor("#059669"));
+                channel.enableVibration(true);
+                nm.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    public static boolean canPostNotifications(Context ctx) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(ctx, "android.permission.POST_NOTIFICATIONS")
+                    != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        return NotificationManagerCompat.from(ctx).areNotificationsEnabled();
+    }
+
+    public static boolean showNotification(Context ctx, int notificationId, String title, String body) {
+        ensureChannel(ctx);
+        if (!canPostNotifications(ctx)) {
+            return false;
+        }
+
+        String safeTitle = clampText(title, 120, "LexiParcours");
+        String safeBody = clampText(body, 360, "C'est l'heure de pratiquer votre japonais !");
+
+        Intent launchIntent = new Intent(ctx, MainActivity.class);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent contentIntent = PendingIntent.getActivity(ctx, notificationId, launchIntent, piFlags);
+
+        int smallIcon = ctx.getApplicationInfo().icon != 0
+                ? ctx.getApplicationInfo().icon
+                : android.R.drawable.ic_dialog_info;
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+                .setSmallIcon(smallIcon)
+                .setColor(Color.parseColor("#059669"))
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(contentIntent);
+
+        try {
+            builder.setLargeIcon(BitmapFactory.decodeResource(ctx.getResources(), smallIcon));
+        } catch (Exception ignored) {
+            // Optional large icon
+        }
+
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(notificationId, builder.build());
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean saveAndScheduleDaily(
+            Context ctx,
+            boolean enabled,
+            int hour,
+            int minute,
+            String title,
+            String body) {
+        int safeHour = Math.max(0, Math.min(23, hour));
+        int safeMinute = Math.max(0, Math.min(59, minute));
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit()
+                .putBoolean(KEY_ENABLED, enabled)
+                .putInt(KEY_HOUR, safeHour)
+                .putInt(KEY_MINUTE, safeMinute)
+                .putString(KEY_TITLE, clampText(title, 120, "Rappel LexiParcours"))
+                .putString(KEY_BODY, clampText(body, 360, "Maintenez votre série quotidienne de japonais !"))
+                .apply();
+        return scheduleFromPrefs(ctx);
+    }
+
+    public static boolean scheduleFromPrefs(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(KEY_ENABLED, false);
+        AlarmManager alarmManager = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return false;
+
+        Intent intent = new Intent(ctx, DailyReminderReceiver.class);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                ctx,
+                DAILY_ALARM_REQUEST_CODE,
+                intent,
+                piFlags);
+
+        alarmManager.cancel(pendingIntent);
+        if (!enabled) {
+            return true;
+        }
+
+        int hour = prefs.getInt(KEY_HOUR, 19);
+        int minute = prefs.getInt(KEY_MINUTE, 0);
+
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, hour);
+        cal.set(Calendar.MINUTE, minute);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        if (cal.getTimeInMillis() <= System.currentTimeMillis() + 5000L) {
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+        }
+
+        long triggerAt = cal.getTimeInMillis();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
+        } else {
+            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
+        }
+        return true;
+    }
+
+    public static String getSavedTitle(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getString(KEY_TITLE, "Rappel LexiParcours");
+    }
+
+    public static String getSavedBody(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getString(KEY_BODY, "C'est l'heure de votre session de japonais !");
+    }
+
+    public static boolean isEnabled(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean(KEY_ENABLED, false);
+    }
+
+    private static String clampText(String input, int maxLen, String fallback) {
+        if (input == null) return fallback;
+        String trimmed = input.trim();
+        if (trimmed.isEmpty()) return fallback;
+        return trimmed.length() > maxLen ? trimmed.substring(0, maxLen) : trimmed;
+    }
+}
+`;
+
+const dailyReminderReceiverJava = `package com.lexiparcours.app;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+public class DailyReminderReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (!DailyReminderHelper.isEnabled(context)) {
+            return;
+        }
+        DailyReminderHelper.showNotification(
+                context,
+                DailyReminderHelper.DAILY_NOTIFICATION_ID,
+                DailyReminderHelper.getSavedTitle(context),
+                DailyReminderHelper.getSavedBody(context));
+        // Schedule next day's reminder automatically
+        DailyReminderHelper.scheduleFromPrefs(context);
+    }
+}
+`;
+
+const bootReminderReceiverJava = `package com.lexiparcours.app;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+public class BootReminderReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (intent == null || intent.getAction() == null) return;
+        String action = intent.getAction();
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            DailyReminderHelper.scheduleFromPrefs(context);
+        }
+    }
+}
+`;
+
+fs.writeFileSync(path.join(javaPkgDir, 'DailyReminderHelper.java'), dailyReminderHelperJava, 'utf8');
+fs.writeFileSync(path.join(javaPkgDir, 'DailyReminderReceiver.java'), dailyReminderReceiverJava, 'utf8');
+fs.writeFileSync(path.join(javaPkgDir, 'BootReminderReceiver.java'), bootReminderReceiverJava, 'utf8');
+console.log('Wrote DailyReminderHelper.java, DailyReminderReceiver.java, BootReminderReceiver.java');
 
 const mainActivityJava = `package com.lexiparcours.app;
 
@@ -396,10 +688,15 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -407,6 +704,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebView;
 
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.BridgeActivity;
@@ -417,25 +715,164 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     private static final int MEDIA_PERMISSION_REQUEST_CODE = 1004;
+    private static final int NOTIFICATION_PERMISSION_REQUEST_CODE = 1005;
+    private static final Set<String> ALLOWED_TTS_LANGS =
+            new HashSet<>(Arrays.asList("ja", "fr", "en", "es", "de"));
+
     private PermissionRequest pendingPermissionRequest;
+    private String pendingNotifTitle;
+    private String pendingNotifBody;
+    private boolean notificationPermissionRequestedOnce = false;
+
+    private TextToSpeech textToSpeech;
+    private volatile boolean ttsReady = false;
+    private final Object mediaLock = new Object();
+    private MediaPlayer activeMediaPlayer;
+    private final AtomicInteger activeTtsSeq = new AtomicInteger(0);
+    private final AtomicInteger dynamicNotifId = new AtomicInteger(5000);
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        DailyReminderHelper.ensureChannel(this);
+        initNativeTts();
         configureSystemBarsAndCutout();
         applySafeAreaInsets();
         configureWebViewPermissions();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopAllNativeAudio();
+        if (textToSpeech != null) {
+            try {
+                textToSpeech.stop();
+                textToSpeech.shutdown();
+            } catch (Exception ignored) {
+                // Ignore shutdown error
+            }
+            textToSpeech = null;
+        }
+        super.onDestroy();
+    }
+
+    private void initNativeTts() {
+        try {
+            textToSpeech = new TextToSpeech(getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS && textToSpeech != null) {
+                    ttsReady = true;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        textToSpeech.setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build());
+                    }
+                    textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String utteranceId) {
+                            emitTtsEvent(parseSeqId(utteranceId), "start");
+                        }
+
+                        @Override
+                        public void onDone(String utteranceId) {
+                            emitTtsEvent(parseSeqId(utteranceId), "end");
+                        }
+
+                        @Override
+                        public void onError(String utteranceId) {
+                            emitTtsEvent(parseSeqId(utteranceId), "error");
+                        }
+                    });
+                } else {
+                    ttsReady = false;
+                }
+            });
+        } catch (Exception ignored) {
+            ttsReady = false;
+        }
+    }
+
+    private static int parseSeqId(String utteranceId) {
+        if (utteranceId == null) return -1;
+        try {
+            return Integer.parseInt(utteranceId);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private void stopAllNativeAudio() {
+        if (textToSpeech != null && ttsReady) {
+            try {
+                textToSpeech.stop();
+            } catch (Exception ignored) {
+                // Ignore
+            }
+        }
+        synchronized (mediaLock) {
+            if (activeMediaPlayer != null) {
+                try {
+                    if (activeMediaPlayer.isPlaying()) {
+                        activeMediaPlayer.stop();
+                    }
+                } catch (Exception ignored) {
+                    // Ignore
+                }
+                try {
+                    activeMediaPlayer.release();
+                } catch (Exception ignored) {
+                    // Ignore
+                }
+                activeMediaPlayer = null;
+            }
+        }
+    }
+
+    private void emitTtsEvent(int seqId, String type) {
+        if (seqId < 0 || getBridge() == null || getBridge().getWebView() == null) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("seqId", seqId);
+            payload.put("type", type);
+            final String js = "window.__lexiAndroidTtsEvent && window.__lexiAndroidTtsEvent("
+                    + payload.toString() + ");";
+            runOnUiThread(() -> {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().evaluateJavascript(js, null);
+                }
+            });
+        } catch (Exception ignored) {
+            // Ignore
+        }
+    }
+
+    private void emitNotificationPermission(String status) {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        final String js = "window.__lexiAndroidNotificationPermission && window.__lexiAndroidNotificationPermission("
+                + JSONObject.quote(status) + ");";
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
     }
 
     private void configureSystemBarsAndCutout() {
@@ -496,7 +933,10 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() == null || getBridge().getWebView() == null) return;
         WebView mainWebView = getBridge().getWebView();
         mainWebView.setBackgroundColor(Color.parseColor("#020617"));
+        mainWebView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         mainWebView.addJavascriptInterface(new AndroidUpdaterBridge(), "LexiAndroidUpdater");
+        mainWebView.addJavascriptInterface(new AndroidTtsBridge(), "LexiAndroidTts");
+        mainWebView.addJavascriptInterface(new AndroidNotificationsBridge(), "LexiAndroidNotifications");
 
         mainWebView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
             @Override
@@ -539,6 +979,357 @@ public class MainActivity extends BridgeActivity {
                     || host.matches("^github-production-release-asset-[a-z0-9-]+\\\\.s3\\\\.amazonaws\\\\.com$");
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    private static Locale resolveLocale(String rawLang) {
+        if (rawLang == null || rawLang.trim().isEmpty()) {
+            return Locale.JAPAN;
+        }
+        String normalized = rawLang.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("ja")) return Locale.JAPAN;
+        if (normalized.startsWith("fr")) return Locale.FRANCE;
+        if (normalized.startsWith("en")) return Locale.US;
+        if (normalized.startsWith("de")) return Locale.GERMANY;
+        if (normalized.startsWith("es")) return new Locale("es", "ES");
+        return Locale.forLanguageTag(rawLang);
+    }
+
+    private static String resolveShortLang(String rawLang) {
+        if (rawLang == null || rawLang.trim().isEmpty()) return "ja";
+        String shortCode = rawLang.trim().toLowerCase(Locale.ROOT).split("[-_]")[0];
+        return ALLOWED_TTS_LANGS.contains(shortCode) ? shortCode : "ja";
+    }
+
+    private static String sha256Hex(String input) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder(digest.length * 2);
+        for (byte b : digest) {
+            sb.append(String.format(Locale.ROOT, "%02x", b));
+        }
+        return sb.toString();
+    }
+
+    private File fetchOrGetCachedTtsMp3(String text, String shortLang) {
+        try {
+            File cacheDir = new File(getCacheDir(), "tts_cache");
+            if (!cacheDir.exists()) {
+                cacheDir.mkdirs();
+            }
+            String hash = sha256Hex(shortLang + ":" + text);
+            File mp3File = new File(cacheDir, hash + ".mp3");
+            if (mp3File.exists() && mp3File.length() > 200) {
+                return mp3File;
+            }
+
+            String encoded = URLEncoder.encode(text, "UTF-8");
+            String[] endpoints = new String[] {
+                "https://translate.google.com/translate_tts?ie=UTF-8&tl=" + shortLang + "&client=tw-ob&q=" + encoded,
+                "https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=" + shortLang + "&client=gtx&q=" + encoded
+            };
+
+            for (String endpoint : endpoints) {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(endpoint);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(8000);
+                    conn.setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36");
+                    conn.setRequestProperty("Referer", "https://translate.google.com/");
+                    conn.setRequestProperty("Accept", "audio/mpeg,audio/*;q=0.9,*/*;q=0.8");
+
+                    int code = conn.getResponseCode();
+                    String ct = conn.getContentType() != null
+                            ? conn.getContentType().toLowerCase(Locale.ROOT)
+                            : "";
+                    if (code == HttpURLConnection.HTTP_OK
+                            && (ct.contains("audio") || ct.contains("octet-stream"))) {
+                        File tmpFile = new File(cacheDir, hash + ".tmp");
+                        long total = 0;
+                        try (InputStream in = conn.getInputStream();
+                             FileOutputStream out = new FileOutputStream(tmpFile)) {
+                            byte[] buf = new byte[8192];
+                            int len;
+                            while ((len = in.read(buf)) != -1) {
+                                total += len;
+                                if (total > 2 * 1024 * 1024) {
+                                    throw new Exception("Audio too large");
+                                }
+                                out.write(buf, 0, len);
+                            }
+                        }
+                        if (total > 200) {
+                            if (mp3File.exists()) mp3File.delete();
+                            if (tmpFile.renameTo(mp3File)) {
+                                return mp3File;
+                            }
+                            return tmpFile;
+                        } else if (tmpFile.exists()) {
+                            tmpFile.delete();
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Try next endpoint
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        } catch (Exception ignored) {
+            // Cache / network failure
+        }
+        return null;
+    }
+
+    private boolean playMp3File(File mp3File, float rate, int seqId) {
+        if (mp3File == null || !mp3File.exists()) return false;
+        if (activeTtsSeq.get() != seqId) return true;
+        MediaPlayer mp = new MediaPlayer();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build());
+            }
+            mp.setDataSource(mp3File.getAbsolutePath());
+            mp.prepare();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    PlaybackParams params = mp.getPlaybackParams();
+                    params.setSpeed(Math.max(0.55f, Math.min(1.35f, rate)));
+                    mp.setPlaybackParams(params);
+                } catch (Exception ignored) {
+                    // Fallback to normal speed
+                }
+            }
+            mp.setOnCompletionListener(player -> {
+                synchronized (mediaLock) {
+                    if (activeMediaPlayer == player) {
+                        activeMediaPlayer = null;
+                    }
+                }
+                try {
+                    player.release();
+                } catch (Exception ignored) {
+                    // Ignore
+                }
+                emitTtsEvent(seqId, "end");
+            });
+            mp.setOnErrorListener((player, what, extra) -> {
+                synchronized (mediaLock) {
+                    if (activeMediaPlayer == player) {
+                        activeMediaPlayer = null;
+                    }
+                }
+                try {
+                    player.release();
+                } catch (Exception ignored) {
+                    // Ignore
+                }
+                emitTtsEvent(seqId, "error");
+                return true;
+            });
+
+            synchronized (mediaLock) {
+                if (activeTtsSeq.get() != seqId) {
+                    mp.release();
+                    return true;
+                }
+                activeMediaPlayer = mp;
+                mp.start();
+            }
+            emitTtsEvent(seqId, "start");
+            return true;
+        } catch (Exception e) {
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+                // Ignore
+            }
+            return false;
+        }
+    }
+
+    private class AndroidTtsBridge {
+        @JavascriptInterface
+        public boolean isAvailable() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            activeTtsSeq.incrementAndGet();
+            stopAllNativeAudio();
+        }
+
+        @JavascriptInterface
+        public boolean speak(String rawText, String rawLang, float rate, String fallbackRomaji, int seqId) {
+            if (rawText == null) return false;
+            final String text = rawText.trim();
+            if (text.isEmpty()) return false;
+            final String safeText = text.length() > 260 ? text.substring(0, 260) : text;
+            final float clampedRate = Math.max(0.5f, Math.min(1.4f, rate));
+            final Locale locale = resolveLocale(rawLang);
+            final String shortLang = resolveShortLang(rawLang);
+            final String safeRomaji = (fallbackRomaji != null && !fallbackRomaji.trim().isEmpty())
+                    ? fallbackRomaji.trim()
+                    : safeText;
+
+            activeTtsSeq.set(seqId);
+            stopAllNativeAudio();
+
+            // Tier 1: Native Android TextToSpeech if locale voice is installed
+            if (textToSpeech != null && ttsReady) {
+                try {
+                    int availability = textToSpeech.isLanguageAvailable(locale);
+                    if (availability == TextToSpeech.LANG_AVAILABLE
+                            || availability == TextToSpeech.LANG_COUNTRY_AVAILABLE
+                            || availability == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE) {
+                        textToSpeech.setLanguage(locale);
+                        textToSpeech.setSpeechRate(clampedRate);
+                        int res;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            res = textToSpeech.speak(
+                                    safeText,
+                                    TextToSpeech.QUEUE_FLUSH,
+                                    null,
+                                    String.valueOf(seqId));
+                        } else {
+                            res = textToSpeech.speak(safeText, TextToSpeech.QUEUE_FLUSH, null);
+                        }
+                        if (res == TextToSpeech.SUCCESS) {
+                            return true;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Fall through to Tier 2 MP3 playback
+                }
+            }
+
+            // Tier 2: Direct HTTPS MP3 TTS fetched natively & played via MediaPlayer (+ offline romaji fallback)
+            new Thread(() -> {
+                if (activeTtsSeq.get() != seqId) return;
+                File mp3 = fetchOrGetCachedTtsMp3(safeText, shortLang);
+                if (activeTtsSeq.get() != seqId) return;
+                if (mp3 != null && playMp3File(mp3, clampedRate, seqId)) {
+                    return;
+                }
+                // Tier 3: Offline fallback using phone's default TTS voice with romaji
+                if (textToSpeech != null && ttsReady && activeTtsSeq.get() == seqId) {
+                    try {
+                        textToSpeech.setLanguage(Locale.FRANCE);
+                        textToSpeech.setSpeechRate(clampedRate);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            int res = textToSpeech.speak(
+                                    safeRomaji,
+                                    TextToSpeech.QUEUE_FLUSH,
+                                    null,
+                                    String.valueOf(seqId));
+                            if (res == TextToSpeech.SUCCESS) return;
+                        }
+                    } catch (Exception ignored) {
+                        // Ignore
+                    }
+                }
+                emitTtsEvent(seqId, "error");
+            }).start();
+
+            return true;
+        }
+    }
+
+    private class AndroidNotificationsBridge {
+        @JavascriptInterface
+        public String getPermissionStatus() {
+            if (DailyReminderHelper.canPostNotifications(MainActivity.this)) {
+                return "granted";
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                boolean hasPerm = checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        == PackageManager.PERMISSION_GRANTED;
+                if (!hasPerm) {
+                    return notificationPermissionRequestedOnce ? "denied" : "default";
+                }
+            }
+            return NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled()
+                    ? "granted"
+                    : "denied";
+        }
+
+        @JavascriptInterface
+        public void requestPermission() {
+            if (DailyReminderHelper.canPostNotifications(MainActivity.this)) {
+                emitNotificationPermission("granted");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                runOnUiThread(() -> {
+                    notificationPermissionRequestedOnce = true;
+                    requestPermissions(
+                            new String[] { "android.permission.POST_NOTIFICATIONS" },
+                            NOTIFICATION_PERMISSION_REQUEST_CODE);
+                });
+            } else {
+                boolean enabled = NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled();
+                emitNotificationPermission(enabled ? "granted" : "denied");
+            }
+        }
+
+        @JavascriptInterface
+        public boolean showNotification(String title, String body) {
+            if (DailyReminderHelper.canPostNotifications(MainActivity.this)) {
+                return DailyReminderHelper.showNotification(
+                        MainActivity.this,
+                        dynamicNotifId.incrementAndGet(),
+                        title,
+                        body);
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                pendingNotifTitle = title;
+                pendingNotifBody = body;
+                runOnUiThread(() -> {
+                    notificationPermissionRequestedOnce = true;
+                    requestPermissions(
+                            new String[] { "android.permission.POST_NOTIFICATIONS" },
+                            NOTIFICATION_PERMISSION_REQUEST_CODE);
+                });
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public boolean scheduleDailyReminder(boolean enabled, int hour, int minute, String title, String body) {
+            return DailyReminderHelper.saveAndScheduleDaily(
+                    MainActivity.this,
+                    enabled,
+                    hour,
+                    minute,
+                    title,
+                    body);
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else {
+                        intent.setAction(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    // Ignore
+                }
+            });
         }
     }
 
@@ -731,10 +1522,26 @@ public class MainActivity extends BridgeActivity {
             pendingPermissionRequest = null;
             return;
         }
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    && DailyReminderHelper.canPostNotifications(this);
+            emitNotificationPermission(granted ? "granted" : "denied");
+            if (granted && pendingNotifTitle != null) {
+                DailyReminderHelper.showNotification(
+                        this,
+                        dynamicNotifId.incrementAndGet(),
+                        pendingNotifTitle,
+                        pendingNotifBody);
+            }
+            pendingNotifTitle = null;
+            pendingNotifBody = null;
+            return;
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 }
 `;
 
-fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
+fs.writeFileSync(path.join(javaPkgDir, 'MainActivity.java'), mainActivityJava, 'utf8');
 console.log('Patched android/app/src/main/java/com/lexiparcours/app/MainActivity.java');

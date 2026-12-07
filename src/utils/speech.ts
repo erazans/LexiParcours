@@ -7,6 +7,33 @@ let activeUtteranceRef: SpeechSynthesisUtterance | null = null;
 let cachedVoices: SpeechSynthesisVoice[] = [];
 const audioBlobCache = new Map<string, string>();
 let speakSequenceId = 0;
+let activeNativeCallbacks: {
+  seqId: number;
+  onStart?: () => void;
+  onEnd?: () => void;
+  onError?: () => void;
+} | null = null;
+
+function ensureAndroidTtsListener(): void {
+  if (typeof window === 'undefined') return;
+  if (!window.__lexiAndroidTtsEvent) {
+    window.__lexiAndroidTtsEvent = (event) => {
+      const cb = activeNativeCallbacks;
+      if (!cb || event.seqId !== cb.seqId || event.seqId !== speakSequenceId) {
+        return;
+      }
+      if (event.type === 'start') {
+        cb.onStart?.();
+      } else if (event.type === 'end') {
+        activeNativeCallbacks = null;
+        cb.onEnd?.();
+      } else if (event.type === 'error') {
+        activeNativeCallbacks = null;
+        cb.onError?.();
+      }
+    };
+  }
+}
 
 function initVoices(): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -92,11 +119,20 @@ export function playFeedbackSound(
 }
 
 export function isSpeechSynthesisSupported(): boolean {
-  return typeof window !== 'undefined' && 'speechSynthesis' in window;
+  if (typeof window === 'undefined') return false;
+  return Boolean(window.LexiAndroidTts) || 'speechSynthesis' in window;
 }
 
 export function stopSpeaking(): void {
   speakSequenceId += 1;
+  activeNativeCallbacks = null;
+  if (typeof window !== 'undefined' && window.LexiAndroidTts) {
+    try {
+      window.LexiAndroidTts.stop();
+    } catch {
+      // Ignore native TTS stop error
+    }
+  }
   if (activeAudioEl) {
     try {
       activeAudioEl.pause();
@@ -106,7 +142,7 @@ export function stopSpeaking(): void {
     }
     activeAudioEl = null;
   }
-  if (isSpeechSynthesisSupported()) {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
     } catch {
@@ -117,7 +153,9 @@ export function stopSpeaking(): void {
 }
 
 function findMatchingVoice(lang: string): SpeechSynthesisVoice | null {
-  if (!isSpeechSynthesisSupported()) return null;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return null;
+  }
   const voices =
     cachedVoices.length > 0
       ? cachedVoices
@@ -153,7 +191,7 @@ function speakWithBrowserSynthesis(
     onError?: () => void;
   },
 ): boolean {
-  if (!isSpeechSynthesisSupported()) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     options?.onError?.();
     return false;
   }
@@ -231,11 +269,18 @@ async function fetchServerTtsUrl(
   const existing = audioBlobCache.get(key);
   if (existing) return existing;
 
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(
       `/api/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(shortLang)}`,
+      {signal: controller.signal},
     );
     if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('audio/') && !contentType.includes('octet-stream')) {
+      return null;
+    }
     const blob = await res.blob();
     if (blob.size < 200) return null;
     const url = URL.createObjectURL(blob);
@@ -243,15 +288,18 @@ async function fetchServerTtsUrl(
     return url;
   } catch {
     return null;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
 /**
  * Plays crisp native Japanese (or target-language) audio reliably across Windows, Android,
  * Linux, and sandboxed iframes:
- * 1. Primary: cached `/api/tts` MP3 playback via HTML5 Audio (works even without OS Japanese voice packs).
- * 2. Fallback: native browser Web Speech API (`speechSynthesis`) with Chrome bug workarounds.
- * 3. Offline last-resort: phonetic Rōmaji reading so audio is never completely silent.
+ * 1. Android APK: native Android TextToSpeech + native MediaPlayer MP3 fallback (`window.LexiAndroidTts`).
+ * 2. Web / Electron: cached `/api/tts` MP3 playback via HTML5 Audio (works even without OS Japanese voice packs).
+ * 3. Fallback: native browser Web Speech API (`speechSynthesis`) with Chrome bug workarounds.
+ * 4. Offline last-resort: phonetic Rōmaji reading so audio is never completely silent.
  */
 export function speakText(
   text: string,
@@ -272,6 +320,36 @@ export function speakText(
   stopSpeaking();
   const mySeq = speakSequenceId;
   const rate = options?.rate ?? 0.95;
+
+  // Android native bridge: avoids Android WebView's missing speechSynthesis & missing /api/tts route
+  if (window.LexiAndroidTts) {
+    ensureAndroidTtsListener();
+    activeNativeCallbacks = {
+      seqId: mySeq,
+      onStart: options?.onStart,
+      onEnd: options?.onEnd,
+      onError: options?.onError,
+    };
+    const isJa = lang.toLowerCase().startsWith('ja');
+    const fallbackRomaji = isJa
+      ? japaneseToPronounceableRomaji(cleanText)
+      : cleanText;
+    try {
+      const started = window.LexiAndroidTts.speak(
+        cleanText,
+        lang,
+        Math.max(0.5, Math.min(1.4, rate)),
+        fallbackRomaji,
+        mySeq,
+      );
+      if (started) {
+        return;
+      }
+    } catch {
+      // Fall through to web fallback
+    }
+    activeNativeCallbacks = null;
+  }
 
   // Attempt cached / server MP3 audio first for rock-solid Japanese pronunciation
   const playViaServer = async () => {

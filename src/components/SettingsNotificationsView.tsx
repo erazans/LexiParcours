@@ -17,7 +17,11 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import {sendSystemNotification} from '../hooks/useAppStore';
+import {
+  getSystemNotificationPermission,
+  requestSystemNotificationPermission,
+  sendSystemNotification,
+} from '../hooks/useAppStore';
 import {AppUpdaterController} from '../hooks/useAppUpdater';
 import {CloudSyncState} from '../hooks/useCloudSync';
 import {
@@ -108,12 +112,11 @@ export const SettingsNotificationsView: React.FC<
   onUpdatePreferences,
   onResetProgress,
 }) => {
-  const [permissionState, setPermissionState] = useState<string>(() => {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      return Notification.permission;
-    }
-    return 'unsupported';
-  });
+  const isAndroidNative =
+    typeof window !== 'undefined' && Boolean(window.LexiAndroidNotifications);
+  const [permissionState, setPermissionState] = useState<string>(() =>
+    getSystemNotificationPermission(),
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -138,41 +141,52 @@ export const SettingsNotificationsView: React.FC<
       return;
     }
 
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      try {
-        const res = await Notification.requestPermission();
-        setPermissionState(res);
-        onUpdateNotifications({enabled: true});
-        if (res === 'granted') {
-          setStatusMessage(
-            'Notifications système activées sur votre appareil.',
-          );
-          sendSystemNotification(
-            'Rappels LexiParcours activés',
-            `Votre rappel quotidien est réglé sur ${progress.notifications.dailyReminderTime}.`,
-          );
-        } else {
-          setStatusMessage(
-            'Rappels activés dans l’application (autorisation système refusée ou bloquée dans cet aperçu).',
-          );
-        }
-      } catch {
-        onUpdateNotifications({enabled: true});
-        setStatusMessage('Rappels activés dans le centre de notifications.');
-      }
+    const res = await requestSystemNotificationPermission();
+    setPermissionState(res);
+    onUpdateNotifications({enabled: true});
+    if (res === 'granted') {
+      setStatusMessage(
+        'Notifications système activées sur votre appareil.',
+      );
+      sendSystemNotification(
+        'Rappels LexiParcours activés',
+        `Votre rappel quotidien est réglé sur ${progress.notifications.dailyReminderTime}.`,
+      );
+    } else if (res === 'denied' && isAndroidNative) {
+      setStatusMessage(
+        'Autorisation refusée : ouvrez les réglages Android pour autoriser les notifications LexiParcours.',
+      );
     } else {
-      onUpdateNotifications({enabled: true});
-      setStatusMessage('Rappels activés dans le centre de notifications.');
+      setStatusMessage(
+        'Rappels activés dans l’application (autorisation système refusée ou non disponible).',
+      );
     }
   };
 
-  const handleSendTest = () => {
+  const handleSendTest = async () => {
     const body =
       dueFlashcardsCount > 0
         ? `Vous avez ${dueFlashcardsCount} cartes mémo prêtes à réviser et ${progress.streakDays} j de série.`
         : `Continuez votre lancée : objectif du jour ${progress.dailyXp}/${progress.dailyGoalXp} XP.`;
+
+    let perm = getSystemNotificationPermission();
+    if (perm !== 'granted' && perm !== 'unsupported') {
+      perm = await requestSystemNotificationPermission();
+      setPermissionState(perm);
+    }
+
     onPushNotification('Rappel d’étude LexiParcours', body, 'reminder', true);
-    setStatusMessage('Notification de test envoyée.');
+    if (perm === 'granted') {
+      setStatusMessage('Notification de test envoyée sur votre appareil.');
+    } else if (isAndroidNative) {
+      setStatusMessage(
+        'Autorisez les notifications dans les réglages Android pour recevoir les alertes sur votre téléphone.',
+      );
+    } else {
+      setStatusMessage(
+        'Notification enregistrée dans le centre interne (notifications système non autorisées).',
+      );
+    }
   };
 
   const goals = [30, 50, 100, 150];
@@ -610,26 +624,41 @@ export const SettingsNotificationsView: React.FC<
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Statut navigateur :{' '}
+            {isAndroidNative ? 'Statut téléphone' : 'Statut navigateur'} :{' '}
             <span className="font-semibold text-slate-700 dark:text-slate-200">
               {permissionState === 'granted'
                 ? 'Autorisé'
                 : permissionState === 'denied'
-                  ? 'Bloqué par le navigateur'
+                  ? isAndroidNative
+                    ? 'Bloqué dans Android'
+                    : 'Bloqué par le navigateur'
                   : permissionState === 'unsupported'
                     ? 'Non supporté'
                     : 'En attente'}
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSendTest}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            <Bell className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>Tester une notification</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAndroidNative && permissionState === 'denied' && (
+              <button
+                type="button"
+                onClick={() =>
+                  window.LexiAndroidNotifications?.openNotificationSettings()
+                }
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+              >
+                <span>Réglages Android</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleSendTest()}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Bell className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Tester une notification</span>
+            </button>
+          </div>
         </div>
 
         {statusMessage && (
