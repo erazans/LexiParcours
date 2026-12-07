@@ -42,12 +42,15 @@ import {
 } from '../utils/japaneseScript';
 import {
   createSpeechRecognizer,
+  getGlobalSpeechRateMode,
   isSpeechRecognitionSupported,
   playFeedbackSound,
+  setGlobalSpeechRateMode,
   speakText,
   SpeechRecognitionLike,
   stopSpeaking,
 } from '../utils/speech';
+import {analyzeSentenceTokensGrammar} from '../utils/grammarTooltips';
 import {
   JapaneseSentenceDisplay,
   JapaneseTermDisplay,
@@ -61,6 +64,8 @@ interface ExerciseSessionProps {
   soundEnabled: boolean;
   speakOnTokenClick: boolean;
   readingDisplayMode: ReadingDisplayMode;
+  favoriteWordIds?: string[];
+  onToggleFavorite?: (wordId: string) => void;
   onWordResult: (wordId: string, isCorrect: boolean) => void;
   onComplete: (result: {
     levelId: string;
@@ -91,6 +96,8 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
   soundEnabled,
   speakOnTokenClick,
   readingDisplayMode,
+  favoriteWordIds = [],
+  onToggleFavorite,
   onWordResult,
   onComplete,
   onExit,
@@ -133,6 +140,15 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 
   // Audio playback state
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
+  const [speechRateMode, setSpeechRateMode] = useState<'normal' | 'slow'>(() =>
+    getGlobalSpeechRateMode(),
+  );
+
+  const toggleSpeechRate = () => {
+    const next = speechRateMode === 'slow' ? 'normal' : 'slow';
+    setSpeechRateMode(next);
+    setGlobalSpeechRateMode(next);
+  };
 
   // Feedback banner state
   const [feedback, setFeedback] = useState<{
@@ -168,7 +184,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     setSelectedOption(null);
     setTypedAnswer('');
     setShowHint(false);
-    setListeningTypingMode(false);
+    setListeningTypingMode(Boolean(nextItem?.isDictation));
     setSelectedTokenIndices([]);
     setSelectedJpPairId(null);
     setSelectedFrPairId(null);
@@ -195,6 +211,9 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
   useEffect(() => {
     if (current?.targetScript) {
       setKeyboardTab(current.targetScript);
+    }
+    if (current?.isDictation) {
+      setListeningTypingMode(true);
     }
   }, [current]);
 
@@ -730,6 +749,21 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
             </div>
           </div>
 
+          <button
+            type="button"
+            onClick={toggleSpeechRate}
+            aria-pressed={speechRateMode === 'slow'}
+            title="Vitesse de prononciation (0.75x lent / 1.0x normal)"
+            className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 font-mono text-xs font-semibold transition-colors whitespace-nowrap ${
+              speechRateMode === 'slow'
+                ? 'border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-200'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            <Turtle className="h-3.5 w-3.5 shrink-0" />
+            <span>{speechRateMode === 'slow' ? '0.75x' : '1.0x'}</span>
+          </button>
+
           <div className="flex items-center gap-1.5 font-mono text-sm font-semibold text-rose-600 tabular-nums dark:text-rose-400 whitespace-nowrap shrink-0">
             <Heart className="h-5 w-5 fill-rose-500 text-rose-500 shrink-0" />
             <span>{hearts}</span>
@@ -748,9 +782,36 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                 </span>
               )}
             </div>
-            <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
-              Question {currentIndex + 1} / {queue.length}
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {onToggleFavorite && current.word?.id && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFavorite(current.word.id)}
+                  title={
+                    favoriteWordIds.includes(current.word.id) || current.word.favorite
+                      ? 'Retirer des favoris'
+                      : 'Ajouter aux favoris (à retravailler)'
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition-colors ${
+                    favoriteWordIds.includes(current.word.id) || current.word.favorite
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                      : 'border-slate-200 bg-white text-slate-500 hover:border-amber-300 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  <Star
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      favoriteWordIds.includes(current.word.id) || current.word.favorite
+                        ? 'fill-amber-400 text-amber-500'
+                        : ''
+                    }`}
+                  />
+                  <span className="hidden sm:inline">Favori</span>
+                </button>
+              )}
+              <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
+                Question {currentIndex + 1} / {queue.length}
+              </span>
+            </div>
           </div>
 
           <h2 className="mt-3 font-display text-xl font-bold text-slate-900 sm:text-2xl dark:text-slate-100">
@@ -1173,6 +1234,40 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   );
                 })}
               </div>
+
+              {/* 2B: Contextual particle & structure breakdown after validation */}
+              {feedback && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-800/80 dark:bg-indigo-950/35">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                    <Lightbulb className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                    <span>Analyse des particules et de la structure :</span>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {analyzeSentenceTokensGrammar(
+                      current.correctTokenOrder && current.correctTokenOrder.length > 0
+                        ? current.correctTokenOrder
+                        : current.sentenceTokens ?? [],
+                    ).map((item, gIdx) => (
+                      <div
+                        key={`gram-${gIdx}-${item.token}`}
+                        className={`flex flex-col rounded-lg border px-2.5 py-1.5 text-left ${item.badgeClass}`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-jp text-sm font-bold">
+                            {item.token}
+                          </span>
+                          <span className="rounded bg-black/5 px-1.5 py-0.5 font-sans text-[10px] font-bold dark:bg-white/10">
+                            {item.roleLabel}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 font-sans text-[11px] opacity-90">
+                          {item.description}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1204,23 +1299,35 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   </button>
                 </div>
 
-                <div className="mt-4 flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-600 dark:text-slate-300">
                   <span>Langue audio : {langOption.label}</span>
-                  <span aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    disabled={Boolean(feedback)}
-                    onClick={() => {
-                      setListeningTypingMode((m) => !m);
-                      setSelectedOption(null);
-                      setTypedAnswer('');
-                    }}
-                    className="font-semibold text-sky-700 underline-offset-2 hover:underline dark:text-sky-400 whitespace-nowrap shrink-0"
-                  >
-                    {listeningTypingMode
-                      ? 'Passer au choix multiple'
-                      : 'Saisir au clavier'}
-                  </button>
+                  {current.isDictation && current.promptSubtext && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-sky-800 dark:text-sky-300">
+                        {current.promptSubtext}
+                      </span>
+                    </>
+                  )}
+                  {!current.isDictation && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        disabled={Boolean(feedback)}
+                        onClick={() => {
+                          setListeningTypingMode((m) => !m);
+                          setSelectedOption(null);
+                          setTypedAnswer('');
+                        }}
+                        className="font-semibold text-sky-700 underline-offset-2 hover:underline dark:text-sky-400 whitespace-nowrap shrink-0"
+                      >
+                        {listeningTypingMode
+                          ? 'Passer au choix multiple'
+                          : 'Saisir au clavier'}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 

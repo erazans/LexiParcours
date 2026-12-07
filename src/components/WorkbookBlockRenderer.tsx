@@ -3,8 +3,10 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Eye,
+  HelpCircle,
   RotateCcw,
   Volume2,
+  Wrench,
   X,
   XCircle,
 } from 'lucide-react';
@@ -24,7 +26,68 @@ import {
   WorkbookBlock,
   WorkbookSheet,
 } from '../data/workbookTypes';
+import {convertRomajiInputToHiragana} from '../utils/romajiToHiragana';
+import {explainGrammarRuleForCorrection} from '../utils/grammarTooltips';
 import {playFeedbackSound, speakText} from '../utils/speech';
+
+export interface GrammarTooltipTriggerProps {
+  expectedAnswer: string;
+  contextText?: string;
+  existingExplanation?: string;
+  compact?: boolean;
+}
+
+export const GrammarTooltipTrigger: React.FC<GrammarTooltipTriggerProps> = ({
+  expectedAnswer,
+  contextText,
+  existingExplanation,
+  compact = false,
+}) => {
+  const [open, setOpen] = useState(false);
+  const tip = useMemo(
+    () =>
+      explainGrammarRuleForCorrection(
+        expectedAnswer,
+        contextText,
+        existingExplanation,
+      ),
+    [expectedAnswer, contextText, existingExplanation],
+  );
+
+  return (
+    <span className="inline-flex flex-col items-start align-middle">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        className={`inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/90 font-sans font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 dark:border-indigo-700/80 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/60 ${
+          compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+        }`}
+        title="Voir l'explication grammaticale de cette correction"
+      >
+        <HelpCircle className="h-3 w-3 shrink-0" />
+        <span>{open ? 'Masquer règle' : 'Pourquoi ?'}</span>
+      </button>
+      {open && (
+        <span className="mt-1.5 block max-w-md rounded-xl border border-indigo-200 bg-indigo-50/95 p-2.5 text-left font-sans text-xs leading-relaxed text-slate-800 shadow-2xs dark:border-indigo-800 dark:bg-indigo-950/90 dark:text-slate-100">
+          <span className="block font-bold text-indigo-900 dark:text-indigo-200">
+            {tip.title}
+          </span>
+          <span className="mt-0.5 block text-slate-700 dark:text-slate-300">
+            {tip.rule}
+          </span>
+          {tip.formula && (
+            <span className="mt-1 block font-jp text-[11px] font-medium text-indigo-800 dark:text-indigo-300">
+              Structure : {tip.formula}
+            </span>
+          )}
+        </span>
+      )}
+    </span>
+  );
+};
 
 export interface SheetAnswersState {
   /** Text inputs (picture-grid, table-fill, fill-lines blank & free) */
@@ -145,6 +208,8 @@ interface WorkbookSheetRendererProps {
   sheet: WorkbookSheet;
   sheetState: SheetAnswersState;
   soundEnabled: boolean;
+  romajiImeEnabled?: boolean;
+  onRecordScore?: (sheetId: string, correct: number, total: number) => void;
   onUpdateState: (updater: (prev: SheetAnswersState) => SheetAnswersState) => void;
 }
 
@@ -154,7 +219,7 @@ function speakJapanese(text: string) {
   speakText(clean, 'ja-JP', {rate: 0.92});
 }
 
-function computeSheetScore(sheet: WorkbookSheet, state: SheetAnswersState) {
+export function computeSheetScore(sheet: WorkbookSheet, state: SheetAnswersState) {
   let correct = 0;
   let total = 0;
   let answered = 0;
@@ -327,10 +392,99 @@ function buildRevealedState(sheet: WorkbookSheet, prev: SheetAnswersState): Shee
   };
 }
 
+function buildRetryErrorsState(sheet: WorkbookSheet, prev: SheetAnswersState): SheetAnswersState {
+  const nextText = {...prev.text};
+  const nextBrackets = {...prev.brackets};
+  const nextNumbers = {...prev.numbers};
+  const nextBuckets = {...prev.buckets};
+  const nextWordOrder = {...prev.wordOrder};
+
+  for (const block of sheet.blocks) {
+    if (block.type === 'grammar-check') {
+      for (const item of block.items) {
+        for (const seg of item.segments) {
+          if (seg.kind === 'bracket') {
+            if (nextBrackets[seg.id] !== seg.correctIndex) {
+              delete nextBrackets[seg.id];
+            }
+          }
+        }
+      }
+    } else if (block.type === 'picture-grid') {
+      for (const item of block.items) {
+        const val = nextText[item.id] ?? '';
+        if (!isExerciseAnswerCorrect(val, item.acceptedAnswers)) {
+          nextText[item.id] = '';
+        }
+      }
+    } else if (block.type === 'classify-number') {
+      for (const item of block.items) {
+        if (nextNumbers[item.id] !== item.correctChoice) {
+          delete nextNumbers[item.id];
+        }
+      }
+    } else if (block.type === 'classify-buckets') {
+      for (const bucket of block.buckets) {
+        const expectedNorms = new Set(
+          bucket.acceptedWords.map((w) => normalizeExerciseAnswer(w)),
+        );
+        const placed = nextBuckets[bucket.id] ?? [];
+        nextBuckets[bucket.id] = placed.filter((w) =>
+          expectedNorms.has(normalizeExerciseAnswer(w)),
+        );
+      }
+    } else if (block.type === 'word-order') {
+      for (const item of block.items) {
+        const indices = nextWordOrder[item.id] ?? [];
+        const built = indices.map((i) => item.tokens[i] ?? '').join('');
+        const ok =
+          indices.length === item.tokens.length &&
+          isExerciseAnswerCorrect(built, item.acceptedSentences);
+        if (!ok) {
+          nextWordOrder[item.id] = [];
+        }
+      }
+    } else if (block.type === 'table-fill') {
+      for (const row of block.rows) {
+        for (const cell of row.cells) {
+          if (cell.kind === 'blank') {
+            const val = nextText[cell.id] ?? '';
+            if (!isExerciseAnswerCorrect(val, cell.acceptedAnswers)) {
+              nextText[cell.id] = '';
+            }
+          }
+        }
+      }
+    } else if (block.type === 'fill-lines') {
+      for (const row of block.rows) {
+        for (const seg of row.segments) {
+          if (seg.kind === 'blank') {
+            const val = nextText[seg.id] ?? '';
+            if (!isExerciseAnswerCorrect(val, seg.acceptedAnswers)) {
+              nextText[seg.id] = '';
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    text: nextText,
+    brackets: nextBrackets,
+    numbers: nextNumbers,
+    buckets: nextBuckets,
+    wordOrder: nextWordOrder,
+    checked: false,
+  };
+}
+
 export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
   sheet,
   sheetState,
   soundEnabled,
+  romajiImeEnabled = false,
+  onRecordScore,
   onUpdateState,
 }) => {
   const [focusedInputId, setFocusedInputId] = useState<string | null>(null);
@@ -346,6 +500,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
 
   const handleCheck = () => {
     onUpdateState((prev) => ({...prev, checked: true}));
+    onRecordScore?.(sheet.id, score.correct, score.total);
     if (score.total > 0) {
       const ratio = score.correct / score.total;
       playFeedbackSound(
@@ -355,8 +510,14 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
     }
   };
 
+  const handleRetryErrors = () => {
+    onUpdateState((prev) => buildRetryErrorsState(sheet, prev));
+    playFeedbackSound('tap', soundEnabled);
+  };
+
   const handleReveal = () => {
     onUpdateState((prev) => buildRevealedState(sheet, prev));
+    onRecordScore?.(sheet.id, score.total, score.total);
   };
 
   const handleReset = () => {
@@ -365,9 +526,10 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
   };
 
   const setTextValue = (id: string, value: string) => {
+    const transformed = romajiImeEnabled ? convertRomajiInputToHiragana(value) : value;
     onUpdateState((prev) => ({
       ...prev,
-      text: {...prev.text, [id]: value},
+      text: {...prev.text, [id]: transformed},
       checked: false,
     }));
   };
@@ -519,7 +681,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                     </div>
 
                     {showStatus && (
-                      <div className="mt-2.5 flex items-start gap-2 pt-1 font-sans text-xs sm:text-sm">
+                      <div className="mt-2.5 flex flex-wrap items-start gap-2 pt-1 font-sans text-xs sm:text-sm">
                         {allCorrect ? (
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                         ) : (
@@ -545,6 +707,17 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                           )}
                           {item.explanationFr}
                         </span>
+                        {!allCorrect && (
+                          <GrammarTooltipTrigger
+                            expectedAnswer={brackets
+                              .map((b) =>
+                                b.kind === 'bracket' ? b.options[b.correctIndex] : '',
+                              )
+                              .join(' ')}
+                            contextText={item.fullAudioJp}
+                            existingExplanation={item.explanationFr}
+                          />
+                        )}
                       </div>
                     )}
                   </div>
@@ -744,17 +917,24 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                   )}
                 </div>
                 {sheetState.checked && (
-                  <div className="mt-1.5 flex items-center gap-1 text-xs">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                     {isOk ? (
                       <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                         Correct
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 font-jp font-semibold text-rose-700 dark:text-rose-400">
-                        <XCircle className="h-3.5 w-3.5 shrink-0" />
-                        {item.expectedDisplay}
-                      </span>
+                      <>
+                        <span className="inline-flex items-center gap-1 font-jp font-semibold text-rose-700 dark:text-rose-400">
+                          <XCircle className="h-3.5 w-3.5 shrink-0" />
+                          {item.expectedDisplay}
+                        </span>
+                        <GrammarTooltipTrigger
+                          expectedAnswer={item.expectedDisplay}
+                          contextText={`${item.prefix ?? ''}${item.expectedDisplay}${item.suffix ?? ''}`}
+                          compact
+                        />
+                      </>
                     )}
                   </div>
                 )}
@@ -902,12 +1082,19 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                   </div>
                 </div>
 
-                {showStatus && !isOk && item.explanationFr && (
-                  <div className="mt-2 flex items-start gap-1.5 text-xs text-rose-800 dark:text-rose-300">
+                {showStatus && !isOk && (
+                  <div className="mt-2 flex flex-wrap items-start gap-2 text-xs text-rose-800 dark:text-rose-300">
                     <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
-                      Réponse : <strong>{item.correctChoice}</strong> — {item.explanationFr}
+                      Réponse : <strong>{item.correctChoice}</strong>
+                      {item.explanationFr ? ` — ${item.explanationFr}` : ''}
                     </span>
+                    <GrammarTooltipTrigger
+                      expectedAnswer={item.text}
+                      contextText={item.text}
+                      existingExplanation={item.explanationFr}
+                      compact
+                    />
                   </div>
                 )}
               </div>
@@ -1296,7 +1483,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                 </div>
 
                 {sheetState.checked && (
-                  <div className="mt-2.5 flex items-start gap-2 text-xs sm:text-sm">
+                  <div className="mt-2.5 flex flex-wrap items-start gap-2 text-xs sm:text-sm">
                     {isOk ? (
                       <>
                         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -1312,6 +1499,10 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                           <strong className="font-jp">{item.expectedSentence}</strong>{' '}
                           ({item.frenchTranslation})
                         </span>
+                        <GrammarTooltipTrigger
+                          expectedAnswer={item.expectedSentence}
+                          contextText={item.frenchTranslation}
+                        />
                       </>
                     )}
                   </div>
@@ -1457,8 +1648,13 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                           }`}
                         />
                         {sheetState.checked && !isOk && (
-                          <div className="mt-1 text-center font-jp text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-                            {cell.expectedDisplay}
+                          <div className="mt-1 flex flex-col items-center gap-1 text-center font-jp text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                            <span>{cell.expectedDisplay}</span>
+                            <GrammarTooltipTrigger
+                              expectedAnswer={cell.expectedDisplay}
+                              contextText={`${row.rowHeader} ${block.headers[cIdx]?.label ?? ''}`}
+                              compact
+                            />
                           </div>
                         )}
                       </td>
@@ -1853,7 +2049,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                   </div>
 
                   {showRowStatus && (
-                    <div className="mt-2.5 flex items-start gap-2 text-xs sm:text-sm">
+                    <div className="mt-2.5 flex flex-wrap items-start gap-2 text-xs sm:text-sm">
                       {allOk ? (
                         <>
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -1876,6 +2072,17 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                             </strong>
                             {row.frenchHint ? ` (${row.frenchHint})` : ''}
                           </span>
+                          <GrammarTooltipTrigger
+                            expectedAnswer={
+                              row.modelSentence ??
+                              gradedBlanks
+                                .map((b) =>
+                                  b.kind === 'blank' ? b.expectedDisplay : '',
+                                )
+                                .join(' ')
+                            }
+                            contextText={row.audioJp ?? row.frenchHint}
+                          />
                         </>
                       )}
                     </div>
@@ -1935,6 +2142,16 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                     : 'Vérifier mes réponses'}
                 </span>
               </button>
+              {sheetState.checked && score.correct < score.total && (
+                <button
+                  type="button"
+                  onClick={handleRetryErrors}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+                >
+                  <Wrench className="h-4 w-4 shrink-0" />
+                  <span>Réessayer mes erreurs ({score.total - score.correct})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleReveal}

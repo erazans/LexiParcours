@@ -34,6 +34,10 @@ export interface VocabWord {
   exampleTokens?: string[]; // Explicit tokens for Japanese sentence construction
   exampleTranslation?: string;
   category?: string;
+  /** Marked as favorite / starred by the user (4B) */
+  favorite?: boolean;
+  /** Personal mnemonic note or tip attached to the card (23) */
+  personalNote?: string;
   /** Set dynamically when a word is projected inside a merged VocabListGroup */
   sourceListId?: string;
   // SM-2 Spaced Repetition fields
@@ -120,6 +124,7 @@ export interface ExerciseItem {
   audioLang: string;
   hint?: string;
   explanation?: string;
+  isDictation?: boolean;
 }
 
 export type ScriptCategory = 'hiragana' | 'katakana' | 'kanji';
@@ -184,6 +189,11 @@ export interface UserProgress {
   activeListId: string;
   notifications: NotificationSettings;
   notificationFeed: AppNotification[];
+  speechRate?: 'normal' | 'slow';
+  speechVoice?: string;
+  studyHistory?: string[]; // Array of YYYY-MM-DD study dates
+  workbookScores?: Record<string, {correct: number; total: number; updatedAt: number}>;
+  streakFreezeEnabled?: boolean;
 }
 
 export type ActiveTab =

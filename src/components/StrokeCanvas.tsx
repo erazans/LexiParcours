@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  Compass,
   Eye,
   EyeOff,
   Play,
@@ -41,6 +42,35 @@ function getPathStartPoint(d: string): {x: number; y: number} | null {
   return {x: Number(m[1]), y: Number(m[2])};
 }
 
+function getPathEndPoint(d: string): {x: number; y: number} | null {
+  const nums = d.match(/[0-9.]+/g);
+  if (!nums || nums.length < 4) return null;
+  const x = Number(nums[nums.length - 2]);
+  const y = Number(nums[nums.length - 1]);
+  if (Number.isNaN(x) || Number.isNaN(y)) return null;
+  return {x, y};
+}
+
+function getEffectiveStrokePaths(item: CharacterItem): string[] {
+  if (item.strokePaths && item.strokePaths.length > 0) {
+    return item.strokePaths;
+  }
+  // Synthesize clean canonical directional stroke guides for characters without explicit paths
+  const count = Math.max(1, Math.min(12, item.strokes || 1));
+  const paths: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const ratio = count === 1 ? 0.5 : i / (count - 1);
+    if (i % 2 === 0) {
+      const y = Math.round(24 + ratio * 52);
+      paths.push(`M 24 ${y} L 76 ${y}`);
+    } else {
+      const x = Math.round(28 + ratio * 44);
+      paths.push(`M ${x} 22 L ${x} 78`);
+    }
+  }
+  return paths;
+}
+
 export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
   item,
   hideGuideInitially = false,
@@ -59,6 +89,9 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
     useState<StrokeEvaluation | null>(null);
   const [firstAttemptConsumedLocally, setFirstAttemptConsumedLocally] =
     useState(false);
+  // 3B: Guided stroke-by-stroke validation mode
+  const [guidedByStroke, setGuidedByStroke] = useState(!hideGuideInitially);
+  const [strokeWarning, setStrokeWarning] = useState<string | null>(null);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined'
       ? document.documentElement.classList.contains('dark')
@@ -90,6 +123,8 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
     setLocalEvaluation(null);
     setFirstAttemptConsumedLocally(false);
     setShowGuide(!hideGuideInitially);
+    setGuidedByStroke(!hideGuideInitially);
+    setStrokeWarning(null);
     setAnimatingStep(null);
     if (animTimerRef.current) {
       window.clearInterval(animTimerRef.current);
@@ -177,25 +212,102 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
     setActiveStroke((prev) => (prev ? [...prev, pt] : [pt]));
   };
 
+  const effectiveStrokePaths = getEffectiveStrokePaths(item);
+  const hasExplicitPaths = Boolean(
+    item.strokePaths && item.strokePaths.length > 0,
+  );
+
   const handlePointerUp = () => {
     if (!activeStroke) return;
-    setStrokes((prev) => [...prev, activeStroke]);
+    const finishedStroke = activeStroke;
     setActiveStroke(null);
+
+    // 3B: Guided stroke-by-stroke validation (start area + direction vector)
+    const strokeIdx = strokes.length;
+    if (
+      guidedByStroke &&
+      showGuide &&
+      hasExplicitPaths &&
+      strokeIdx < effectiveStrokePaths.length
+    ) {
+      const firstPt = finishedStroke[0];
+      const lastPt = finishedStroke[finishedStroke.length - 1];
+      const drawnLen = Math.hypot(lastPt.x - firstPt.x, lastPt.y - firstPt.y);
+
+      if (drawnLen < 12) {
+        setStrokeWarning(
+          `Trait ${strokeIdx + 1} trop court : tracez le trait complet en partant du point n°${strokeIdx + 1}.`,
+        );
+        return;
+      }
+
+      const targetD = effectiveStrokePaths[strokeIdx];
+      const targetStart = getPathStartPoint(targetD);
+      const targetEnd = getPathEndPoint(targetD);
+
+      if (targetStart && targetEnd) {
+        // Convert canvas 0..280 to SVG 0..100 coordinates
+        const uStartX = (firstPt.x / 280) * 100;
+        const uStartY = (firstPt.y / 280) * 100;
+        const uEndX = (lastPt.x / 280) * 100;
+        const uEndY = (lastPt.y / 280) * 100;
+
+        const distFromStart = Math.hypot(
+          uStartX - targetStart.x,
+          uStartY - targetStart.y,
+        );
+        const distFromEnd = Math.hypot(
+          uStartX - targetEnd.x,
+          uStartY - targetEnd.y,
+        );
+
+        const tVecX = targetEnd.x - targetStart.x;
+        const tVecY = targetEnd.y - targetStart.y;
+        const tLen = Math.hypot(tVecX, tVecY);
+        const uVecX = uEndX - uStartX;
+        const uVecY = uEndY - uStartY;
+        const uLen = Math.hypot(uVecX, uVecY);
+
+        const cosAngle =
+          tLen > 4 && uLen > 4
+            ? (tVecX * uVecX + tVecY * uVecY) / (tLen * uLen)
+            : 1;
+
+        if (cosAngle < -0.35 && distFromEnd < distFromStart) {
+          setStrokeWarning(
+            `Sens inversé sur le trait ${strokeIdx + 1} : partez du repère numéroté ${strokeIdx + 1} !`,
+          );
+          return;
+        }
+
+        if (distFromStart > 38) {
+          setStrokeWarning(
+            `Départ trop éloigné pour le trait ${strokeIdx + 1} : commencez sur le cercle n°${strokeIdx + 1}.`,
+          );
+          return;
+        }
+      }
+    }
+
+    setStrokeWarning(null);
+    setStrokes((prev) => [...prev, finishedStroke]);
   };
 
   const handleClear = () => {
     setStrokes([]);
     setActiveStroke(null);
     setLocalEvaluation(null);
+    setStrokeWarning(null);
   };
 
   const handleUndo = () => {
     setStrokes((prev) => prev.slice(0, -1));
     setLocalEvaluation(null);
+    setStrokeWarning(null);
   };
 
   const handleAnimateStrokes = () => {
-    if (!item.strokePaths || item.strokePaths.length === 0) return;
+    if (effectiveStrokePaths.length === 0) return;
     setShowGuide(true);
     if (animTimerRef.current) {
       window.clearInterval(animTimerRef.current);
@@ -204,7 +316,7 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
     setAnimatingStep(1);
     animTimerRef.current = window.setInterval(() => {
       step += 1;
-      if (step > item.strokePaths!.length) {
+      if (step > effectiveStrokePaths.length) {
         if (animTimerRef.current) window.clearInterval(animTimerRef.current);
         animTimerRef.current = null;
         window.setTimeout(() => setAnimatingStep(null), 900);
@@ -304,13 +416,10 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
 
     setFirstAttemptConsumedLocally(true);
     setLocalEvaluation(result);
-    setShowGuide(true);
     onEvaluated?.(result, isFirstAttempt);
   }, [strokes, item, xpLocked, onEvaluated]);
 
-  const hasGuidedPaths = Boolean(
-    item.strokePaths && item.strokePaths.length > 0,
-  );
+  const hasGuidedPaths = effectiveStrokePaths.length > 0;
 
   return (
     <div className="flex flex-col items-center">
@@ -355,7 +464,11 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
         {showGuide && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-center font-jp text-[188px] leading-none font-normal text-slate-200/80 select-none dark:text-slate-700/70"
+            className={`pointer-events-none absolute inset-0 flex items-center justify-center font-jp text-[188px] leading-none font-normal select-none transition-opacity duration-300 ${
+              animatingStep !== null
+                ? 'text-emerald-500/25 dark:text-emerald-400/25'
+                : 'text-slate-200/80 dark:text-slate-700/70'
+            }`}
           >
             {item.char}
           </div>
@@ -368,11 +481,20 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 h-full w-full"
           >
-            {item.strokePaths!.map((d, idx) => {
+            {effectiveStrokePaths.map((d, idx) => {
               const stepNum = idx + 1;
+              const isGuidedNext =
+                animatingStep === null &&
+                guidedByStroke &&
+                idx === strokes.length;
+              const isGuidedDone =
+                animatingStep === null &&
+                guidedByStroke &&
+                idx < strokes.length;
               const isHighlighted =
-                animatingStep !== null && stepNum <= animatingStep;
-              const isActive = animatingStep === stepNum;
+                (animatingStep !== null && stepNum <= animatingStep) ||
+                isGuidedDone;
+              const isActive = animatingStep === stepNum || isGuidedNext;
               const start = getPathStartPoint(d);
 
               return (
@@ -392,10 +514,14 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
                     strokeWidth={isActive ? '3.5' : '1.8'}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    strokeDasharray={animatingStep === null ? '2.5 2' : 'none'}
+                    strokeDasharray={
+                      animatingStep === null && !isGuidedNext ? '2.5 2' : 'none'
+                    }
                     opacity={
                       animatingStep === null
-                        ? 0.72
+                        ? isGuidedNext
+                          ? 0.95
+                          : 0.68
                         : isHighlighted
                           ? 0.95
                           : 0.18
@@ -406,7 +532,7 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
                       <circle
                         cx={start.x}
                         cy={start.y}
-                        r="4.2"
+                        r={isActive ? '4.8' : '4.2'}
                         fill={
                           isActive
                             ? '#059669'
@@ -481,27 +607,59 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
           <button
             type="button"
             onClick={handleAnimateStrokes}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300 hover:text-emerald-700 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:text-emerald-300"
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              animatingStep !== null
+                ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-200'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:text-emerald-300'
+            }`}
           >
             <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
-            <span>Animer</span>
+            <span>
+              {animatingStep !== null
+                ? `Trait ${animatingStep}/${effectiveStrokePaths.length}`
+                : 'Animer les traits'}
+            </span>
+          </button>
+        )}
+
+        {hasExplicitPaths && (
+          <button
+            type="button"
+            onClick={() => {
+              setGuidedByStroke((g) => !g);
+              setStrokeWarning(null);
+            }}
+            aria-pressed={guidedByStroke}
+            title="Vérifier l'ordre et le sens de chaque trait au fur et à mesure"
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              guidedByStroke
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5 shrink-0" />
+            <span>Trait par trait {guidedByStroke ? 'ON' : 'OFF'}</span>
           </button>
         )}
 
         <button
           type="button"
           onClick={() => setShowGuide((g) => !g)}
-          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            !showGuide
+              ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200'
+              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+          }`}
         >
           {showGuide ? (
             <>
               <EyeOff className="h-3.5 w-3.5 shrink-0" />
-              <span>Masquer</span>
+              <span>Cacher modèle</span>
             </>
           ) : (
             <>
               <Eye className="h-3.5 w-3.5 shrink-0" />
-              <span>Modèle</span>
+              <span>Révéler le modèle</span>
             </>
           )}
         </button>
@@ -551,6 +709,16 @@ export const StrokeCanvas: React.FC<StrokeCanvasProps> = ({
           </button>
         )}
       </div>
+
+      {/* 3B: Guided stroke warning feedback */}
+      {strokeWarning && (
+        <div
+          role="alert"
+          className="mt-2.5 w-full max-w-[340px] rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-center text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+        >
+          {strokeWarning}
+        </div>
+      )}
 
       {/* Inline Feedback inside the main container */}
       {evaluation && (

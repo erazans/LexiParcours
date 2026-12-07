@@ -46,12 +46,97 @@ function yesterdayKey(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function migrateMergedLesson1(rawLists: VocabList[]): VocabList[] {
+  const starterLesson1 = getStarterLists().find((l) => l.id === 'jp-lecon-1');
+  const existingL1 = rawLists.find((l) => l.id === 'jp-lecon-1');
+  const existingPays = rawLists.find((l) => l.id === 'jp-lecon-1-pays');
+
+  if (!existingL1 && !existingPays) {
+    return rawLists;
+  }
+
+  const wordById = new Map<string, VocabWord>();
+  const wordByTerm = new Map<string, VocabWord>();
+
+  const registerWord = (w: VocabWord) => {
+    const key = `${w.term.trim()}::${w.translation.trim()}`;
+    const prev = wordById.get(w.id) ?? wordByTerm.get(key);
+    if (!prev) {
+      wordById.set(w.id, w);
+      wordByTerm.set(key, w);
+    } else {
+      const wProgress =
+        (w.repetitions ?? 0) + (w.correctCount ?? 0) + (w.wrongCount ?? 0);
+      const pProgress =
+        (prev.repetitions ?? 0) +
+        (prev.correctCount ?? 0) +
+        (prev.wrongCount ?? 0);
+      const chosen = wProgress >= pProgress ? w : prev;
+      const merged: VocabWord = {
+        ...chosen,
+        favorite: Boolean(w.favorite || prev.favorite),
+      };
+      wordById.set(merged.id, merged);
+      wordByTerm.set(key, merged);
+    }
+  };
+
+  if (existingL1) {
+    for (const w of existingL1.words) registerWord(w);
+  }
+  if (existingPays) {
+    for (const w of existingPays.words) registerWord(w);
+  }
+  if (starterLesson1) {
+    for (const w of starterLesson1.words) {
+      const key = `${w.term.trim()}::${w.translation.trim()}`;
+      if (!wordById.has(w.id) && !wordByTerm.has(key)) {
+        registerWord(w);
+      }
+    }
+  }
+
+  const mergedLesson1: VocabList = {
+    ...(starterLesson1 ?? existingL1 ?? existingPays!),
+    id: 'jp-lecon-1',
+    name: 'Leçon 1 - Présentation et Introduction',
+    description:
+      starterLesson1?.description ??
+      'Vocabulaire officiel PDF — Leçon 1 (présentations, professions, pays, nationalités et langues).',
+    words: Array.from(wordByTerm.values()),
+    updatedAt: Math.max(
+      existingL1?.updatedAt ?? 0,
+      existingPays?.updatedAt ?? 0,
+      Date.now(),
+    ),
+  };
+
+  const out: VocabList[] = [];
+  let inserted = false;
+  for (const list of rawLists) {
+    if (list.id === 'jp-lecon-1' || list.id === 'jp-lecon-1-pays') {
+      if (!inserted) {
+        out.push(mergedLesson1);
+        inserted = true;
+      }
+    } else {
+      out.push(list);
+    }
+  }
+  if (!inserted) {
+    out.unshift(mergedLesson1);
+  }
+  return out;
+}
+
 function loadLists(): VocabList[] {
   try {
     const raw = localStorage.getItem(LISTS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as VocabList[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return migrateMergedLesson1(parsed);
+      }
     }
 
     // One-time migration from v2: discard old pre-existing starter-* lists,
@@ -65,7 +150,7 @@ function loadLists(): VocabList[] {
           (l) => l && typeof l.id === 'string' && !l.id.startsWith('starter-'),
         );
         if (customUserLists.length > 0) {
-          return [...starterLists, ...customUserLists];
+          return migrateMergedLesson1([...starterLists, ...customUserLists]);
         }
       }
     }
@@ -81,7 +166,18 @@ function loadGroups(): VocabListGroup[] {
     const raw = localStorage.getItem(GROUPS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as VocabListGroup[];
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.map((g) => ({
+          ...g,
+          listIds: Array.from(
+            new Set(
+              (g.listIds || []).map((id) =>
+                id === 'jp-lecon-1-pays' ? 'jp-lecon-1' : id,
+              ),
+            ),
+          ),
+        }));
+      }
     }
   } catch {
     // Fallback
@@ -110,6 +206,7 @@ function defaultProgress(firstListId: string): UserProgress {
     dailyXp: 0,
     dailyGoalXp: 50,
     streakDays: 0,
+    streakFreezeEnabled: false,
     lastStudyDate: null,
     theme: loadSavedTheme(),
     soundEffectsEnabled: true,
@@ -118,6 +215,8 @@ function defaultProgress(firstListId: string): UserProgress {
     progressiveKanji: true,
     completedLevels: {},
     characterMastery: {},
+    workbookScores: {},
+    studyHistory: [],
     totalExercisesCompleted: 0,
     activeListId: firstListId,
     notifications: {
@@ -158,15 +257,29 @@ function loadProgress(firstListId: string): UserProgress {
       const today = todayKey();
       const isSameDay = parsed.lastStudyDate === today;
       const isYesterday = parsed.lastStudyDate === yesterdayKey();
+      const freezeActive = Boolean(parsed.streakFreezeEnabled);
       const resolvedTheme: ThemeMode =
         explicitTheme ?? (parsed.theme === 'light' ? 'light' : 'dark');
+      const normalizedActiveId =
+        parsed.activeListId === 'jp-lecon-1-pays'
+          ? 'jp-lecon-1'
+          : parsed.activeListId;
       return {
         ...defaultProgress(firstListId),
         ...parsed,
+        activeListId: normalizedActiveId,
         theme: resolvedTheme,
+        streakFreezeEnabled: freezeActive,
         dailyXp: isSameDay ? parsed.dailyXp : 0,
-        streakDays: isSameDay || isYesterday ? parsed.streakDays : 0,
+        streakDays:
+          isSameDay || isYesterday || freezeActive ? parsed.streakDays : 0,
         characterMastery: parsed.characterMastery ?? {},
+        workbookScores: parsed.workbookScores ?? {},
+        studyHistory: Array.isArray(parsed.studyHistory)
+          ? parsed.studyHistory.slice(-60)
+          : parsed.lastStudyDate
+            ? [parsed.lastStudyDate]
+            : [],
         notifications: {
           ...defaultProgress(firstListId).notifications,
           ...(parsed.notifications ?? {}),
@@ -356,13 +469,17 @@ export function useAppStore() {
       progress?: UserProgress;
       deletedListIds?: string[];
     }) => {
-      if (patch.lists) setLists(patch.lists);
+      if (patch.lists) setLists(migrateMergedLesson1(patch.lists));
       if (patch.listGroups) setListGroups(patch.listGroups);
       if (patch.deletedListIds) setDeletedListIds(patch.deletedListIds);
       if (patch.progress) {
         const incomingProgress = patch.progress;
         setProgress((prev) => ({
           ...incomingProgress,
+          activeListId:
+            incomingProgress.activeListId === 'jp-lecon-1-pays'
+              ? 'jp-lecon-1'
+              : incomingProgress.activeListId,
           notificationFeed: Array.isArray(incomingProgress.notificationFeed)
             ? incomingProgress.notificationFeed.slice(0, 5)
             : prev.notificationFeed.slice(0, 5),
@@ -662,9 +779,10 @@ export function useAppStore() {
         exampleSentence?: string;
         exampleTranslation?: string;
         phonetic?: string;
+        personalNote?: string;
       },
     ) => {
-      const word = createWord(
+      const baseWord = createWord(
         `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         data.term,
         data.translation,
@@ -676,6 +794,9 @@ export function useAppStore() {
           phonetic: data.phonetic?.trim() || undefined,
         },
       );
+      const word: VocabWord = data.personalNote?.trim()
+        ? {...baseWord, personalNote: data.personalNote.trim()}
+        : baseWord;
       setLists((prev) =>
         prev.map((l) =>
           l.id === listId
@@ -726,6 +847,7 @@ export function useAppStore() {
         phonetic?: string;
         exampleSentence?: string;
         exampleTranslation?: string;
+        personalNote?: string;
       },
     ) => {
       const nextTerm = updates.term.trim();
@@ -752,6 +874,10 @@ export function useAppStore() {
               const nextExample = updates.exampleSentence?.trim() || undefined;
               const nextExampleTr =
                 updates.exampleTranslation?.trim() || undefined;
+              const nextPersonalNote =
+                updates.personalNote !== undefined
+                  ? updates.personalNote.trim() || undefined
+                  : w.personalNote;
               const exampleChanged = nextExample !== w.exampleSentence;
               return {
                 ...w,
@@ -762,6 +888,7 @@ export function useAppStore() {
                 phonetic: nextPhonetic,
                 exampleSentence: nextExample,
                 exampleTranslation: nextExampleTr,
+                personalNote: nextPersonalNote,
                 ...(exampleChanged
                   ? {exampleReading: undefined, exampleTokens: undefined}
                   : {}),
@@ -773,6 +900,46 @@ export function useAppStore() {
     },
     [],
   );
+
+  const updateWordNote = useCallback(
+    (listId: string, wordId: string, personalNote: string) => {
+      const isGroupId = listId.startsWith('group-');
+      const cleaned = personalNote.trim() || undefined;
+      setLists((prev) =>
+        prev.map((l) => {
+          if (!isGroupId && l.id !== listId) return l;
+          const hasWord = l.words.some((w) => w.id === wordId);
+          if (!hasWord) return l;
+          return {
+            ...l,
+            updatedAt: Date.now(),
+            words: l.words.map((w) =>
+              w.id === wordId ? {...w, personalNote: cleaned} : w,
+            ),
+          };
+        }),
+      );
+    },
+    [],
+  );
+
+  const toggleWordFavorite = useCallback((listId: string, wordId: string) => {
+    const isGroupId = listId.startsWith('group-');
+    setLists((prev) =>
+      prev.map((l) => {
+        if (!isGroupId && l.id !== listId) return l;
+        const hasWord = l.words.some((w) => w.id === wordId);
+        if (!hasWord) return l;
+        return {
+          ...l,
+          updatedAt: Date.now(),
+          words: l.words.map((w) =>
+            w.id === wordId ? {...w, favorite: !w.favorite} : w,
+          ),
+        };
+      }),
+    );
+  }, []);
 
   const applyExerciseWordResult = useCallback(
     (listId: string, wordId: string, isCorrect: boolean) => {
@@ -810,7 +977,9 @@ export function useAppStore() {
         const prevLevel = prev.completedLevels[payload.levelId];
         const isNewDay = prev.lastStudyDate !== today;
         const continuesStreak =
-          prev.lastStudyDate === yesterdayKey() || prev.streakDays === 0;
+          prev.lastStudyDate === yesterdayKey() ||
+          prev.streakDays === 0 ||
+          Boolean(prev.streakFreezeEnabled);
         const nextStreak = isNewDay
           ? continuesStreak
             ? prev.streakDays + 1
@@ -835,12 +1004,17 @@ export function useAppStore() {
             ].slice(0, 20)
           : prev.notificationFeed;
 
+        const nextHistory = Array.from(
+          new Set([...(prev.studyHistory ?? []), today]),
+        ).slice(-60);
+
         return {
           ...prev,
           xp: prev.xp + payload.earnedXp,
           dailyXp: nextDailyXp,
           streakDays: nextStreak,
           lastStudyDate: today,
+          studyHistory: nextHistory,
           totalExercisesCompleted:
             prev.totalExercisesCompleted + payload.exercisesCount,
           completedLevels: {
@@ -851,7 +1025,7 @@ export function useAppStore() {
               completions: (prevLevel?.completions ?? 0) + 1,
             },
           },
-          notificationFeed: nextFeed,
+          notificationFeed: nextFeed.slice(0, 5),
         };
       });
     },
@@ -886,12 +1060,18 @@ export function useAppStore() {
 
         const isNewDay = prev.lastStudyDate !== today;
         const continuesStreak =
-          prev.lastStudyDate === yesterdayKey() || prev.streakDays === 0;
+          prev.lastStudyDate === yesterdayKey() ||
+          prev.streakDays === 0 ||
+          Boolean(prev.streakFreezeEnabled);
         const nextStreak = isNewDay
           ? continuesStreak
             ? prev.streakDays + 1
             : 1
           : Math.max(1, prev.streakDays);
+
+        const nextHistory = Array.from(
+          new Set([...(prev.studyHistory ?? []), today]),
+        ).slice(-60);
 
         return {
           ...prev,
@@ -899,6 +1079,7 @@ export function useAppStore() {
           dailyXp: (isNewDay ? 0 : prev.dailyXp) + xpGain,
           streakDays: nextStreak,
           lastStudyDate: today,
+          studyHistory: nextHistory,
           totalExercisesCompleted: prev.totalExercisesCompleted + 1,
           characterMastery: {
             ...prev.characterMastery,
@@ -910,6 +1091,48 @@ export function useAppStore() {
               quizWrong:
                 current.quizWrong + (outcome.quizCorrect === false ? 1 : 0),
               lastPracticedAt: Date.now(),
+            },
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  const recordWorkbookScore = useCallback(
+    (sheetId: string, correct: number, total: number) => {
+      const today = todayKey();
+      setProgress((prev) => {
+        const existing = prev.workbookScores?.[sheetId];
+        const bestCorrect = Math.max(existing?.correct ?? 0, correct);
+        const nextHistory = Array.from(
+          new Set([...(prev.studyHistory ?? []), today]),
+        ).slice(-60);
+        const isNewDay = prev.lastStudyDate !== today;
+        const continuesStreak =
+          prev.lastStudyDate === yesterdayKey() ||
+          prev.streakDays === 0 ||
+          Boolean(prev.streakFreezeEnabled);
+        const nextStreak = isNewDay
+          ? continuesStreak
+            ? prev.streakDays + 1
+            : 1
+          : Math.max(1, prev.streakDays);
+        const xpGain = !existing ? 10 : correct > existing.correct ? 5 : 2;
+
+        return {
+          ...prev,
+          xp: prev.xp + xpGain,
+          dailyXp: (isNewDay ? 0 : prev.dailyXp) + xpGain,
+          streakDays: nextStreak,
+          lastStudyDate: today,
+          studyHistory: nextHistory,
+          workbookScores: {
+            ...(prev.workbookScores ?? {}),
+            [sheetId]: {
+              correct: bestCorrect,
+              total,
+              updatedAt: Date.now(),
             },
           },
         };
@@ -940,7 +1163,12 @@ export function useAppStore() {
       setProgress((prev) => {
         const isNewDay = prev.lastStudyDate !== today;
         const continuesStreak =
-          prev.lastStudyDate === yesterdayKey() || prev.streakDays === 0;
+          prev.lastStudyDate === yesterdayKey() ||
+          prev.streakDays === 0 ||
+          Boolean(prev.streakFreezeEnabled);
+        const nextHistory = Array.from(
+          new Set([...(prev.studyHistory ?? []), today]),
+        ).slice(-60);
         return {
           ...prev,
           xp: prev.xp + bonusXp,
@@ -951,6 +1179,7 @@ export function useAppStore() {
               : 1
             : Math.max(1, prev.streakDays),
           lastStudyDate: today,
+          studyHistory: nextHistory,
         };
       });
     },
@@ -982,6 +1211,8 @@ export function useAppStore() {
       speakOnTokenClick?: boolean;
       readingDisplayMode?: ReadingDisplayMode;
       progressiveKanji?: boolean;
+      streakFreezeEnabled?: boolean;
+      speechVoice?: string;
     }) => {
       if (patch.theme === 'light' || patch.theme === 'dark') {
         try {
@@ -1005,6 +1236,66 @@ export function useAppStore() {
         }
         return next;
       });
+    },
+    [],
+  );
+
+  const exportFullBackupJson = useCallback(() => {
+    const payload = {
+      app: 'LexiParcours',
+      version: '1.2.0',
+      exportedAt: Date.now(),
+      lists,
+      listGroups,
+      progress,
+    };
+    return JSON.stringify(payload, null, 2);
+  }, [lists, listGroups, progress]);
+
+  const importFullBackupJson = useCallback(
+    (rawJson: string): {ok: boolean; message: string} => {
+      try {
+        const parsed = JSON.parse(rawJson) as {
+          lists?: VocabList[];
+          listGroups?: VocabListGroup[];
+          progress?: Partial<UserProgress>;
+        };
+        if (!parsed || typeof parsed !== 'object') {
+          return {ok: false, message: 'Fichier JSON invalide.'};
+        }
+        if (!Array.isArray(parsed.lists) || parsed.lists.length === 0) {
+          return {
+            ok: false,
+            message: 'Le fichier de sauvegarde ne contient aucune liste valide.',
+          };
+        }
+        const migratedLists = migrateMergedLesson1(parsed.lists);
+        setLists(migratedLists);
+        if (Array.isArray(parsed.listGroups)) {
+          setListGroups(parsed.listGroups);
+        }
+        if (parsed.progress && typeof parsed.progress === 'object') {
+          const firstId = migratedLists[0]?.id ?? 'jp-lecon-1';
+          setProgress((prev) => ({
+            ...defaultProgress(firstId),
+            ...prev,
+            ...parsed.progress,
+            theme: prev.theme,
+            notificationFeed: Array.isArray(parsed.progress?.notificationFeed)
+              ? parsed.progress.notificationFeed.slice(0, 5)
+              : prev.notificationFeed.slice(0, 5),
+          }));
+        }
+        return {
+          ok: true,
+          message: `Sauvegarde restaurée avec succès (${migratedLists.length} listes).`,
+        };
+      } catch {
+        return {
+          ok: false,
+          message: 'Impossible de lire ce fichier JSON. Vérifiez son format.',
+        };
+      }
     },
     [],
   );
@@ -1055,15 +1346,20 @@ export function useAppStore() {
     addWordToList,
     appendWordsToList,
     updateWordInList,
+    updateWordNote,
     deleteWordFromList,
+    toggleWordFavorite,
     applyExerciseWordResult,
     completeLesson,
     recordCharacterPractice,
+    recordWorkbookScore,
     rateCard,
     pushNotification,
     updateNotificationSettings,
     markAllNotificationsRead,
     updatePreferences,
+    exportFullBackupJson,
+    importFullBackupJson,
     resetProgress,
   };
 }

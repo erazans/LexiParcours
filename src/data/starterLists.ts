@@ -107,9 +107,9 @@ export function getStarterLists(): VocabList[] {
   }[] = [
     {
       id: 'jp-lecon-1',
-      name: 'Leçon 1 — Présentations & Professions',
+      name: 'Leçon 1 - Présentation et Introduction',
       description:
-        'Vocabulaire de la Leçon 1 (Français / Japonais en hiragana et katakana).',
+        'Vocabulaire complet de la Leçon 1 : présentations, professions, pays et nationalités (Français / Japonais en hiragana et katakana).',
       entries: [
         ['je, moi', 'わたし', 'watashi', 'Personnes'],
         ['nous', 'わたしたち', 'watashitachi', 'Personnes'],
@@ -136,14 +136,6 @@ export function getStarterLists(): VocabList[] {
         ['quel âge', 'なんさい', 'nansai', 'Questions'],
         ['oui', 'はい', 'hai', 'Expressions'],
         ['non', 'いいえ', 'iie', 'Expressions'],
-      ],
-    },
-    {
-      id: 'jp-lecon-1-pays',
-      name: 'Leçon 1 — Pays & Nationalités',
-      description:
-        'Pays du monde en hiragana et katakana (habitant : pays + じん, langue : pays + ご).',
-      entries: [
         ['Japon', 'にほん', 'nihon', 'Pays'],
         ['France', 'フランス', 'furansu', 'Pays'],
         ['États-Unis', 'アメリカ', 'amerika', 'Pays'],

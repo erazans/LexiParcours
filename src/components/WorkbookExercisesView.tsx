@@ -7,13 +7,17 @@ import {
   ChevronRight,
   ClipboardCheck,
   Eye,
+  Keyboard,
   RotateCcw,
   Volume2,
+  Wrench,
   XCircle,
 } from 'lucide-react';
 import {CustomSelect, CustomSelectOption} from './CustomSelect';
 import {
+  computeSheetScore,
   EMPTY_SHEET_STATE,
+  GrammarTooltipTrigger,
   SheetAnswersState,
   WorkbookSheetRenderer,
 } from './WorkbookBlockRenderer';
@@ -31,6 +35,7 @@ import {WORKBOOK_LESSONS_2_TO_5} from '../data/workbookLessons2to5';
 import {WORKBOOK_LESSONS_6_TO_8} from '../data/workbookLessons6to8';
 import {WORKBOOK_LESSONS_9_TO_11} from '../data/workbookLessons9to11';
 import {WorkbookLesson} from '../data/workbookTypes';
+import {convertRomajiInputToHiragana} from '../utils/romajiToHiragana';
 import {playFeedbackSound, speakText} from '../utils/speech';
 
 type SheetId = '1-1' | '1-2' | '1-3';
@@ -189,6 +194,10 @@ function loadWorkbookState(): WorkbookState {
 
 interface WorkbookExercisesViewProps {
   soundEnabled: boolean;
+  targetLessonNumber?: number | null;
+  onConsumeTargetLesson?: () => void;
+  workbookScores?: Record<string, {correct: number; total: number; updatedAt: number}>;
+  onRecordWorkbookScore?: (sheetId: string, correct: number, total: number) => void;
   onOpenGrammar?: () => void;
   onOpenLessonVocab?: (vocabListId: string) => void;
 }
@@ -288,6 +297,10 @@ const BracketChoice: React.FC<BracketChoiceProps> = ({
 
 export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
   soundEnabled,
+  targetLessonNumber,
+  onConsumeTargetLesson,
+  workbookScores = {},
+  onRecordWorkbookScore,
   onOpenGrammar,
   onOpenLessonVocab,
 }) => {
@@ -297,6 +310,13 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
   const [dynamicSheetsState, setDynamicSheetsState] = useState<
     Record<string, SheetAnswersState>
   >(() => loadAllSheetsState());
+  const [romajiImeEnabled, setRomajiImeEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('lexiparcours_romaji_ime_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [focusedS1P1Id, setFocusedS1P1Id] = useState<string | null>(null);
   const [img1Error, setImg1Error] = useState(false);
   const [img2Error, setImg2Error] = useState(false);
@@ -304,6 +324,21 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
   const baseUrl = import.meta.env.BASE_URL || '/';
   const occupationsImgSrc = `${baseUrl}assets/exercises/lesson1_1_occupations.png`;
   const karinaImgSrc = `${baseUrl}assets/exercises/lesson1_2_karina.png`;
+
+  const applyIme = (val: string) =>
+    romajiImeEnabled ? convertRomajiInputToHiragana(val) : val;
+
+  const toggleRomajiIme = () => {
+    setRomajiImeEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('lexiparcours_romaji_ime_v1', String(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     try {
@@ -324,18 +359,143 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
     }
   }, [dynamicSheetsState]);
 
+  const handleSelectLesson = (lessonNum: number) => {
+    setSelectedLessonNumber(lessonNum);
+    if (lessonNum === 1) {
+      setActiveSheet('1-1');
+    } else {
+      const target = ALL_DYNAMIC_LESSONS.find(
+        (l) => l.lessonNumber === lessonNum,
+      );
+      if (target && target.sheets.length > 0) {
+        setActiveSheet(target.sheets[0].id);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (targetLessonNumber && targetLessonNumber >= 1 && targetLessonNumber <= 11) {
+      handleSelectLesson(targetLessonNumber);
+      onConsumeTargetLesson?.();
+    }
+  }, [targetLessonNumber]);
+
+  const sheetScoreBadgeMap = useMemo(() => {
+    const map: Record<string, {checked: boolean; correct: number; total: number}> = {};
+
+    // Lesson 1 sheets
+    let s1Correct = 0;
+    let s1Total = 0;
+    for (const item of SHEET_1_1_PART_1) {
+      s1Total++;
+      if (isExerciseAnswerCorrect(state.s1p1[item.id] ?? '', item.acceptedAnswers)) {
+        s1Correct++;
+      }
+    }
+    for (const item of SHEET_1_1_PART_2) {
+      for (const seg of item.segments) {
+        if (seg.kind === 'blank') {
+          s1Total++;
+          if (
+            isExerciseAnswerCorrect(
+              state.s1p2[seg.blank.id] ?? '',
+              seg.blank.acceptedAnswers,
+            )
+          ) {
+            s1Correct++;
+          }
+        }
+      }
+    }
+    const synced11 = workbookScores['1-1'];
+    map['1-1'] = state.s1Checked
+      ? {checked: true, correct: s1Correct, total: s1Total}
+      : synced11
+        ? {checked: true, correct: synced11.correct, total: synced11.total}
+        : {checked: false, correct: s1Correct, total: s1Total};
+
+    const s2JobOk = isExerciseAnswerCorrect(
+      state.s2KarinaJob,
+      SHEET_1_2_KARINA_ANSWERS.occupation.acceptedAnswers,
+    );
+    const s2AgeOk = isExerciseAnswerCorrect(
+      state.s2KarinaAge,
+      SHEET_1_2_KARINA_ANSWERS.age.acceptedAnswers,
+    );
+    const s2C = (s2JobOk ? 1 : 0) + (s2AgeOk ? 1 : 0);
+    const synced12 = workbookScores['1-2'];
+    map['1-2'] = state.s2Checked
+      ? {checked: true, correct: s2C, total: 2}
+      : synced12
+        ? {checked: true, correct: synced12.correct, total: synced12.total}
+        : {checked: false, correct: s2C, total: 2};
+
+    const s3C = SHEET_1_3_GRAMMAR_CHECK.reduce((acc, q) => {
+      return acc + (state.s3Answers[q.id] === q.correctIndex ? 1 : 0);
+    }, 0);
+    const synced13 = workbookScores['1-3'];
+    map['1-3'] = state.s3Checked
+      ? {checked: true, correct: s3C, total: 10}
+      : synced13
+        ? {checked: true, correct: synced13.correct, total: synced13.total}
+        : {checked: false, correct: s3C, total: 10};
+
+    // Dynamic lessons 2-11
+    for (const lesson of ALL_DYNAMIC_LESSONS) {
+      for (const sh of lesson.sheets) {
+        const st = dynamicSheetsState[sh.id];
+        if (st && st.checked) {
+          const sc = computeSheetScore(sh, st);
+          map[sh.id] = {checked: true, correct: sc.correct, total: sc.total};
+        } else if (workbookScores[sh.id]) {
+          map[sh.id] = {
+            checked: true,
+            correct: workbookScores[sh.id].correct,
+            total: workbookScores[sh.id].total,
+          };
+        } else {
+          const sc = computeSheetScore(sh, st ?? EMPTY_SHEET_STATE);
+          map[sh.id] = {checked: false, correct: sc.correct, total: sc.total};
+        }
+      }
+    }
+
+    return map;
+  }, [state, dynamicSheetsState, workbookScores]);
+
   const lessonOptions: CustomSelectOption[] = useMemo(() => {
+    const l1CheckedCount = LESSON_1_META.sheets.filter(
+      (s) => sheetScoreBadgeMap[s.id]?.checked,
+    ).length;
+    const l1Suffix =
+      l1CheckedCount === LESSON_1_META.sheets.length
+        ? ` · ✓ ${l1CheckedCount}/${LESSON_1_META.sheets.length}`
+        : l1CheckedCount > 0
+          ? ` · ${l1CheckedCount}/${LESSON_1_META.sheets.length}`
+          : ` (${LESSON_1_META.sheets.length} fiches)`;
+
     return [
       {
         value: '1',
-        label: `Leçon 1 — Présentations & professions (${LESSON_1_META.sheets.length} fiches)`,
+        label: `Leçon 1 — Présentations & professions${l1Suffix}`,
       },
-      ...ALL_DYNAMIC_LESSONS.map((l) => ({
-        value: String(l.lessonNumber),
-        label: `${l.title} (${l.sheets.length} fiches)`,
-      })),
+      ...ALL_DYNAMIC_LESSONS.map((l) => {
+        const doneCount = l.sheets.filter(
+          (s) => sheetScoreBadgeMap[s.id]?.checked,
+        ).length;
+        const suffix =
+          doneCount === l.sheets.length
+            ? ` · ✓ ${doneCount}/${l.sheets.length}`
+            : doneCount > 0
+              ? ` · ${doneCount}/${l.sheets.length}`
+              : ` (${l.sheets.length} fiches)`;
+        return {
+          value: String(l.lessonNumber),
+          label: `${l.title}${suffix}`,
+        };
+      }),
     ];
-  }, []);
+  }, [sheetScoreBadgeMap]);
 
   const currentDynamicLesson = useMemo(
     () =>
@@ -367,20 +527,6 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
       null
     );
   }, [currentDynamicLesson, activeSheet]);
-
-  const handleSelectLesson = (lessonNum: number) => {
-    setSelectedLessonNumber(lessonNum);
-    if (lessonNum === 1) {
-      setActiveSheet('1-1');
-    } else {
-      const target = ALL_DYNAMIC_LESSONS.find(
-        (l) => l.lessonNumber === lessonNum,
-      );
-      if (target && target.sheets.length > 0) {
-        setActiveSheet(target.sheets[0].id);
-      }
-    }
-  };
 
   const currentVocabListId =
     selectedLessonNumber === 1
@@ -488,10 +634,44 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
 
   const handleCheckS1 = () => {
     setState((prev) => ({...prev, s1Checked: true}));
+    onRecordWorkbookScore?.('1-1', s1Score.correct, s1Score.total);
     playFeedbackSound(
       s1Score.correct === s1Score.total ? 'complete' : 'correct',
       soundEnabled,
     );
+  };
+
+  const handleRetryErrorsS1 = () => {
+    setState((prev) => {
+      const nextP1 = {...prev.s1p1};
+      for (const item of SHEET_1_1_PART_1) {
+        if (!isExerciseAnswerCorrect(nextP1[item.id] ?? '', item.acceptedAnswers)) {
+          nextP1[item.id] = '';
+        }
+      }
+      const nextP2 = {...prev.s1p2};
+      for (const item of SHEET_1_1_PART_2) {
+        for (const seg of item.segments) {
+          if (seg.kind === 'blank') {
+            if (
+              !isExerciseAnswerCorrect(
+                nextP2[seg.blank.id] ?? '',
+                seg.blank.acceptedAnswers,
+              )
+            ) {
+              nextP2[seg.blank.id] = '';
+            }
+          }
+        }
+      }
+      return {
+        ...prev,
+        s1p1: nextP1,
+        s1p2: nextP2,
+        s1Checked: false,
+      };
+    });
+    playFeedbackSound('tap', soundEnabled);
   };
 
   const handleRevealS1 = () => {
@@ -513,6 +693,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
       s1p2: filledP2,
       s1Checked: true,
     }));
+    onRecordWorkbookScore?.('1-1', s1Score.total, s1Score.total);
   };
 
   const handleResetS1 = () => {
@@ -542,10 +723,22 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
 
   const handleCheckS2 = () => {
     setState((prev) => ({...prev, s2Checked: true}));
+    const c = (s2KarinaJobOk ? 1 : 0) + (s2KarinaAgeOk ? 1 : 0);
+    onRecordWorkbookScore?.('1-2', c, 2);
     playFeedbackSound(
       s2KarinaJobOk && s2KarinaAgeOk ? 'complete' : 'correct',
       soundEnabled,
     );
+  };
+
+  const handleRetryErrorsS2 = () => {
+    setState((prev) => ({
+      ...prev,
+      s2KarinaJob: s2KarinaJobOk ? prev.s2KarinaJob : '',
+      s2KarinaAge: s2KarinaAgeOk ? prev.s2KarinaAge : '',
+      s2Checked: false,
+    }));
+    playFeedbackSound('tap', soundEnabled);
   };
 
   const handleRevealS2Karina = () => {
@@ -555,6 +748,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
       s2KarinaAge: SHEET_1_2_KARINA_ANSWERS.age.expectedDisplay,
       s2Checked: true,
     }));
+    onRecordWorkbookScore?.('1-2', 2, 2);
   };
 
   const handleResetS2 = () => {
@@ -585,10 +779,28 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
 
   const handleCheckS3 = () => {
     setState((prev) => ({...prev, s3Checked: true}));
+    onRecordWorkbookScore?.('1-3', s3Score, 10);
     playFeedbackSound(
       s3Score >= 8 ? 'complete' : s3Score >= 5 ? 'correct' : 'wrong',
       soundEnabled,
     );
+  };
+
+  const handleRetryErrorsS3 = () => {
+    setState((prev) => {
+      const nextAns = {...prev.s3Answers};
+      for (const q of SHEET_1_3_GRAMMAR_CHECK) {
+        if (nextAns[q.id] !== q.correctIndex) {
+          delete nextAns[q.id];
+        }
+      }
+      return {
+        ...prev,
+        s3Answers: nextAns,
+        s3Checked: false,
+      };
+    });
+    playFeedbackSound('tap', soundEnabled);
   };
 
   const handleRevealS3 = () => {
@@ -601,6 +813,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
       s3Answers: allCorrect,
       s3Checked: true,
     }));
+    onRecordWorkbookScore?.('1-3', 10, 10);
   };
 
   const handleResetS3 = () => {
@@ -714,7 +927,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
 
             {/* Feedback line after checking */}
             {showStatus && (
-              <div className="mt-2 flex items-start gap-2 pt-1 font-sans text-xs sm:text-sm">
+              <div className="mt-2 flex flex-wrap items-start gap-2 pt-1 font-sans text-xs sm:text-sm">
                 {isCorrect ? (
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 ) : (
@@ -734,6 +947,13 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                   )}
                   {item.explanationFr}
                 </span>
+                {!isCorrect && (
+                  <GrammarTooltipTrigger
+                    expectedAnswer={item.options[item.correctIndex]}
+                    contextText={item.fullAudioJp}
+                    existingExplanation={item.explanationFr}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -789,31 +1009,43 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
             </div>
           </div>
 
-          {/* Helpful links to Grammar & Vocab for selected lesson */}
-          {(onOpenGrammar || onOpenLessonVocab) && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {onOpenGrammar && (
-                <button
-                  type="button"
-                  onClick={onOpenGrammar}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <BookOpen className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>Grammaire L{selectedLessonNumber}</span>
-                </button>
-              )}
-              {onOpenLessonVocab && (
-                <button
-                  type="button"
-                  onClick={() => onOpenLessonVocab(currentVocabListId)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <BookMarked className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>Vocabulaire L{selectedLessonNumber}</span>
-                </button>
-              )}
-            </div>
-          )}
+          {/* Helpful links to Grammar & Vocab for selected lesson + Romaji->Hiragana IME toggle */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleRomajiIme}
+              aria-pressed={romajiImeEnabled}
+              title="Convertir automatiquement le rōmaji tapé (ex. watashi → わたし)"
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                romajiImeEnabled
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              <Keyboard className="h-3.5 w-3.5 shrink-0" />
+              <span>Rōmaji → かな {romajiImeEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+            {onOpenGrammar && (
+              <button
+                type="button"
+                onClick={onOpenGrammar}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Grammaire L{selectedLessonNumber}</span>
+              </button>
+            )}
+            {onOpenLessonVocab && (
+              <button
+                type="button"
+                onClick={() => onOpenLessonVocab(currentVocabListId)}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <BookMarked className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Vocabulaire L{selectedLessonNumber}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Active Sheet Title */}
@@ -833,18 +1065,32 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
           <div className="mt-4 flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1.5 dark:bg-slate-800">
             {currentLessonSheets.map((s) => {
               const active = (currentSheetMeta?.id ?? activeSheet) === s.id;
+              const badge = sheetScoreBadgeMap[s.id];
               return (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => setActiveSheet(s.id)}
-                  className={`min-h-[40px] flex-1 basis-auto rounded-lg px-3 py-2 font-jp text-xs font-semibold transition-colors whitespace-nowrap sm:text-xs ${
+                  className={`inline-flex min-h-[40px] flex-1 basis-auto items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-jp text-xs font-semibold transition-colors whitespace-nowrap sm:text-xs ${
                     active
                       ? 'bg-emerald-600 text-white shadow-2xs'
                       : 'text-slate-600 hover:bg-white/60 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white'
                   }`}
                 >
-                  {s.shortTab}
+                  <span>{s.shortTab}</span>
+                  {badge?.checked && badge.total > 0 && (
+                    <span
+                      className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : badge.correct === badge.total
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                      }`}
+                    >
+                      ✓ {badge.correct}/{badge.total}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -863,6 +1109,8 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
             dynamicSheetsState[currentDynamicSheet.id] ?? EMPTY_SHEET_STATE
           }
           soundEnabled={soundEnabled}
+          romajiImeEnabled={romajiImeEnabled}
+          onRecordScore={onRecordWorkbookScore}
           onUpdateState={(updater) =>
             setDynamicSheetsState((prev) => ({
               ...prev,
@@ -992,7 +1240,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                         onChange={(e) =>
                           setState((prev) => ({
                             ...prev,
-                            s1p1: {...prev.s1p1, [item.id]: e.target.value},
+                            s1p1: {...prev.s1p1, [item.id]: applyIme(e.target.value)},
                             s1Checked: false,
                           }))
                         }
@@ -1002,17 +1250,24 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                       <span className="text-slate-400">）</span>
                     </div>
                     {state.s1Checked && (
-                      <div className="mt-1.5 flex items-center gap-1 text-xs">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                         {isOk ? (
                           <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
                             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                             Correct
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 font-jp font-semibold text-rose-700 dark:text-rose-400">
-                            <XCircle className="h-3.5 w-3.5 shrink-0" />
-                            {item.expectedKana}
-                          </span>
+                          <>
+                            <span className="inline-flex items-center gap-1 font-jp font-semibold text-rose-700 dark:text-rose-400">
+                              <XCircle className="h-3.5 w-3.5 shrink-0" />
+                              {item.expectedKana}
+                            </span>
+                            <GrammarTooltipTrigger
+                              expectedAnswer={item.expectedKana}
+                              contextText={`${item.personName}は ${item.expectedKana}です。`}
+                              compact
+                            />
+                          </>
                         )}
                       </div>
                     )}
@@ -1114,7 +1369,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                                   ...prev,
                                   s1p2: {
                                     ...prev.s1p2,
-                                    [seg.blank.id]: e.target.value,
+                                    [seg.blank.id]: applyIme(e.target.value),
                                   },
                                   s1Checked: false,
                                 }))
@@ -1149,7 +1404,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                     </div>
 
                     {state.s1Checked && (
-                      <div className="mt-2.5 flex items-start gap-2 text-xs sm:text-sm">
+                      <div className="mt-2.5 flex flex-wrap items-start gap-2 text-xs sm:text-sm">
                         {allOk ? (
                           <>
                             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -1167,6 +1422,10 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                               </strong>{' '}
                               ({item.fullFrenchTranslation})
                             </span>
+                            <GrammarTooltipTrigger
+                              expectedAnswer={item.fullModelSentence}
+                              contextText={item.fullFrenchTranslation}
+                            />
                           </>
                         )}
                       </div>
@@ -1374,6 +1633,16 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                 <ClipboardCheck className="h-4 w-4 shrink-0" />
                 <span>Vérifier la fiche 1-1</span>
               </button>
+              {state.s1Checked && s1Score.correct < s1Score.total && (
+                <button
+                  type="button"
+                  onClick={handleRetryErrorsS1}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+                >
+                  <Wrench className="h-4 w-4 shrink-0" />
+                  <span>Réessayer mes erreurs ({s1Score.total - s1Score.correct})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleRevealS1}
@@ -1466,7 +1735,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                     onChange={(e) =>
                       setState((prev) => ({
                         ...prev,
-                        s2KarinaJob: e.target.value,
+                        s2KarinaJob: applyIme(e.target.value),
                         s2Checked: false,
                       }))
                     }
@@ -1498,7 +1767,7 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                     onChange={(e) =>
                       setState((prev) => ({
                         ...prev,
-                        s2KarinaAge: e.target.value,
+                        s2KarinaAge: applyIme(e.target.value),
                         s2Checked: false,
                       }))
                     }
@@ -1786,6 +2055,16 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                 <ClipboardCheck className="h-4 w-4 shrink-0" />
                 <span>Vérifier (カリナさん)</span>
               </button>
+              {state.s2Checked && (!s2KarinaJobOk || !s2KarinaAgeOk) && (
+                <button
+                  type="button"
+                  onClick={handleRetryErrorsS2}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+                >
+                  <Wrench className="h-4 w-4 shrink-0" />
+                  <span>Réessayer mes erreurs</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleRevealS2Karina}
@@ -1904,6 +2183,16 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                 <ClipboardCheck className="h-4 w-4 shrink-0" />
                 <span>Corriger (/10)</span>
               </button>
+              {state.s3Checked && s3Score < 10 && (
+                <button
+                  type="button"
+                  onClick={handleRetryErrorsS3}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+                >
+                  <Wrench className="h-4 w-4 shrink-0" />
+                  <span>Réessayer mes erreurs ({10 - s3Score})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleRevealS3}

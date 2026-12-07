@@ -79,6 +79,8 @@ interface EncryptedProfilePayload {
   progressiveKanji: boolean;
   completedLevels: UserProgress['completedLevels'];
   characterMastery: UserProgress['characterMastery'];
+  workbookScores?: UserProgress['workbookScores'];
+  studyHistory?: string[];
   totalExercisesCompleted: number;
   activeListId: string;
   deletedListIds: string[];
@@ -140,6 +142,8 @@ function serializeProfileForEncryption(
     progressiveKanji: progress.progressiveKanji,
     completedLevels: progress.completedLevels,
     characterMastery: progress.characterMastery,
+    workbookScores: progress.workbookScores ?? {},
+    studyHistory: (progress.studyHistory ?? []).slice(-60),
     totalExercisesCompleted: progress.totalExercisesCompleted,
     activeListId: progress.activeListId ?? '',
     deletedListIds: Array.from(new Set(deletedListIds)).slice(0, 200),
@@ -1082,6 +1086,37 @@ export function useCloudSync({
       }
     };
   }, [syncKey, lists, listGroups, progress, deletedListIds, pushChangesToVault]);
+
+  // Immediate flush when the app goes to background or closes (Android / Windows)
+  useEffect(() => {
+    if (!syncKey) return;
+    const handleVisibilityOrHide = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        void pushChangesToVault(false);
+      }
+    };
+    const handlePageHide = () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      void pushChangesToVault(false);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [syncKey, pushChangesToVault]);
 
   const clearCloudError = useCallback(() => {
     setErrorMessage(null);

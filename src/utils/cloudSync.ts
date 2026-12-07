@@ -60,6 +60,8 @@ function sanitizeWordForCloud(word: VocabWord): Record<string, unknown> {
   if (word.exampleTranslation)
     clean.exampleTranslation = sanitizeString(word.exampleTranslation, 400);
   if (word.category) clean.category = sanitizeString(word.category, 80);
+  if (typeof word.favorite === 'boolean') clean.favorite = word.favorite;
+  if (word.personalNote) clean.personalNote = sanitizeString(word.personalNote, 400);
 
   return clean;
 }
@@ -143,6 +145,7 @@ export function buildUserProfileCreatePayload(
     dailyXp: clamp(Number(progress.dailyXp ?? 0), 0, 1000000),
     dailyGoalXp: clamp(Number(progress.dailyGoalXp ?? 50), 10, 1000),
     streakDays: clamp(Number(progress.streakDays ?? 0), 0, 100000),
+    streakFreezeEnabled: Boolean(progress.streakFreezeEnabled),
     lastStudyDate: sanitizeString(progress.lastStudyDate ?? '', 32, ''),
     theme: sanitizeTheme(progress.theme),
     soundEffectsEnabled: Boolean(progress.soundEffectsEnabled),
@@ -177,6 +180,7 @@ export function buildUserProfileUpdatePayload(
     dailyXp: clamp(Number(progress.dailyXp ?? 0), 0, 1000000),
     dailyGoalXp: clamp(Number(progress.dailyGoalXp ?? 50), 10, 1000),
     streakDays: clamp(Number(progress.streakDays ?? 0), 0, 100000),
+    streakFreezeEnabled: Boolean(progress.streakFreezeEnabled),
     lastStudyDate: sanitizeString(progress.lastStudyDate ?? '', 32, ''),
     theme: sanitizeTheme(progress.theme),
     soundEffectsEnabled: Boolean(progress.soundEffectsEnabled),
@@ -288,6 +292,10 @@ export function parseRemoteProfile(
       typeof data.streakDays === 'number'
         ? data.streakDays
         : fallback.streakDays,
+    streakFreezeEnabled:
+      typeof data.streakFreezeEnabled === 'boolean'
+        ? data.streakFreezeEnabled
+        : fallback.streakFreezeEnabled,
     lastStudyDate: lastStudyRaw,
     theme: sanitizeTheme(data.theme ?? fallback.theme),
     soundEffectsEnabled:
@@ -339,6 +347,15 @@ export function parseRemoteProfile(
       lastNotifiedDate: lastNotifiedRaw,
     },
     notificationFeed: fallback.notificationFeed,
+    studyHistory: Array.isArray(data.studyHistory)
+      ? data.studyHistory
+          .filter((d): d is string => typeof d === 'string' && d.length > 0)
+          .slice(-60)
+      : fallback.studyHistory,
+    workbookScores:
+      data.workbookScores && typeof data.workbookScores === 'object'
+        ? (data.workbookScores as UserProgress['workbookScores'])
+        : fallback.workbookScores,
   };
 
   const deletedListIds = Array.isArray(data.deletedListIds)
@@ -436,6 +453,26 @@ export function mergeUserProgress(
     }
   }
 
+  const workbookScores: NonNullable<UserProgress['workbookScores']> = {
+    ...(remote.workbookScores ?? {}),
+  };
+  for (const [sheetId, loc] of Object.entries(local.workbookScores ?? {})) {
+    const rem = workbookScores[sheetId];
+    if (!rem || loc.correct > rem.correct || loc.updatedAt > rem.updatedAt) {
+      workbookScores[sheetId] = {
+        correct: Math.max(loc.correct, rem?.correct ?? 0),
+        total: Math.max(loc.total, rem?.total ?? 0),
+        updatedAt: Math.max(loc.updatedAt, rem?.updatedAt ?? 0),
+      };
+    }
+  }
+
+  const mergedStudyHistory = Array.from(
+    new Set([...(remote.studyHistory ?? []), ...(local.studyHistory ?? [])]),
+  )
+    .sort()
+    .slice(-60);
+
   const latestStudyDate =
     !local.lastStudyDate
       ? remote.lastStudyDate
@@ -458,6 +495,10 @@ export function mergeUserProgress(
     xp: Math.max(local.xp, remote.xp),
     dailyXp,
     streakDays: Math.max(local.streakDays, remote.streakDays),
+    streakFreezeEnabled:
+      typeof local.streakFreezeEnabled === 'boolean'
+        ? local.streakFreezeEnabled
+        : Boolean(remote.streakFreezeEnabled),
     lastStudyDate: latestStudyDate,
     totalExercisesCompleted: Math.max(
       local.totalExercisesCompleted,
@@ -465,6 +506,8 @@ export function mergeUserProgress(
     ),
     completedLevels,
     characterMastery,
+    workbookScores,
+    studyHistory: mergedStudyHistory,
     notificationFeed: local.notificationFeed,
   };
 }
@@ -485,7 +528,12 @@ export function mergeVocabLists(
       const localHasMore =
         lw.repetitions + lw.correctCount + lw.wrongCount >
         rw.repetitions + rw.correctCount + rw.wrongCount;
-      byId.set(lw.id, localHasMore ? lw : rw);
+      const mergedWord = localHasMore ? lw : rw;
+      byId.set(lw.id, {
+        ...mergedWord,
+        favorite: Boolean(lw.favorite || rw.favorite),
+        personalNote: lw.personalNote || rw.personalNote,
+      });
     }
   }
 
@@ -507,6 +555,7 @@ export function profileSignature(
     dailyXp: progress.dailyXp,
     dailyGoalXp: progress.dailyGoalXp,
     streakDays: progress.streakDays,
+    streakFreezeEnabled: Boolean(progress.streakFreezeEnabled),
     lastStudyDate: progress.lastStudyDate,
     theme: progress.theme,
     soundEffectsEnabled: progress.soundEffectsEnabled,
@@ -515,6 +564,8 @@ export function profileSignature(
     progressiveKanji: progress.progressiveKanji,
     completedLevels: progress.completedLevels,
     characterMastery: progress.characterMastery,
+    workbookScores: progress.workbookScores ?? {},
+    studyHistory: progress.studyHistory ?? [],
     totalExercisesCompleted: progress.totalExercisesCompleted,
     activeListId: progress.activeListId,
     notifications: progress.notifications,

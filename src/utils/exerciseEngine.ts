@@ -636,7 +636,7 @@ export function generateLessonExercises(
   levelWords: VocabWord[],
   allListWords: VocabWord[],
   targetLang: string,
-  mode: 'mixed' | ExerciseType = 'mixed',
+  mode: 'mixed' | 'dictation' | ExerciseType = 'mixed',
   options?: ExerciseGenerationOptions,
 ): ExerciseItem[] {
   if (levelWords.length === 0) return [];
@@ -646,6 +646,24 @@ export function generateLessonExercises(
     levelIndex: 1,
     progressiveKanji: true,
   };
+
+  if (mode === 'dictation') {
+    const selected = shuffle(levelWords).slice(
+      0,
+      Math.min(8, levelWords.length),
+    );
+    selected.forEach((w, i) => {
+      const baseEx = makeExercise('listening', w, pool, targetLang, i, progOpts);
+      exercises.push({
+        ...baseEx,
+        id: `${baseEx.id}-dictation`,
+        instruction:
+          'Dictée audio : écoutez sans voir le japonais et écrivez ce que vous entendez',
+        isDictation: true,
+      });
+    });
+    return exercises;
+  }
 
   if (mode !== 'mixed') {
     if (mode === 'pairs') {

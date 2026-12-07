@@ -1,5 +1,6 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   Headphones,
@@ -8,14 +9,19 @@ import {
   Link2,
   Lock,
   Mic,
+  Pause,
   PenLine,
   Play,
   Puzzle,
   Shuffle,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Star,
   Trophy,
   Upload,
+  Volume2,
+  X,
 } from 'lucide-react';
 import {getLanguageOption} from '../data/starterLists';
 import {CustomSelect} from './CustomSelect';
@@ -26,6 +32,7 @@ import {
   VocabList,
 } from '../types/vocab';
 import {getProgressiveWordTerm} from '../utils/japaneseScript';
+import {speakText, stopSpeaking} from '../utils/speech';
 
 interface LearningPathProps {
   allDecks: VocabList[];
@@ -35,14 +42,17 @@ interface LearningPathProps {
   characterMastery: Record<string, CharacterMastery>;
   progressiveKanji: boolean;
   onSelectList: (listId: string) => void;
-  onStartLesson: (level: LevelUnit, mode: 'mixed' | ExerciseType) => void;
+  onStartLesson: (
+    level: LevelUnit,
+    mode: 'mixed' | 'dictation' | ExerciseType,
+  ) => void;
   onOpenFlashcards: () => void;
   onOpenKanaKanji: () => void;
   onOpenImport: () => void;
 }
 
 const SKILL_DRILLS: {
-  id: 'mixed' | ExerciseType;
+  id: 'mixed' | 'dictation' | ExerciseType;
   label: string;
   shortDesc: string;
   icon: React.FC<{className?: string}>;
@@ -92,6 +102,12 @@ const SKILL_DRILLS: {
     icon: Headphones,
   },
   {
+    id: 'dictation',
+    label: 'Dictée audio pure',
+    shortDesc: 'Écouter sans texte et écrire en kana',
+    icon: Headphones,
+  },
+  {
     id: 'speaking',
     label: 'Expression orale',
     shortDesc: 'Prononcer au micro',
@@ -114,6 +130,13 @@ export const LearningPath: React.FC<LearningPathProps> = ({
 }) => {
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
 
+  // 2C: Hands-Free / Passive Audio Loop state
+  const [handsFreeOpen, setHandsFreeOpen] = useState(false);
+  const [handsFreePlaying, setHandsFreePlaying] = useState(false);
+  const [handsFreeIndex, setHandsFreeIndex] = useState(0);
+  const [handsFreePhase, setHandsFreePhase] = useState<'jp' | 'fr' | 'ex'>('jp');
+  const handsFreeTimerRef = useRef<number | null>(null);
+
   const currentRecommendedLevel = useMemo(() => {
     const nextUnlocked = levels.find((l) => l.unlocked && !l.completed);
     return nextUnlocked ?? levels[levels.length - 1] ?? null;
@@ -126,6 +149,92 @@ export const LearningPath: React.FC<LearningPathProps> = ({
     }
     return currentRecommendedLevel;
   }, [levels, selectedLevelId, currentRecommendedLevel]);
+
+  const handsFreeWords = useMemo(
+    () => (activeList?.words.length ? activeList.words : []),
+    [activeList],
+  );
+
+  // Reset hands-free index when deck changes
+  useEffect(() => {
+    setHandsFreeIndex(0);
+    setHandsFreePhase('jp');
+    setHandsFreePlaying(false);
+  }, [activeList?.id]);
+
+  // Hands-free audio loop engine
+  useEffect(() => {
+    if (handsFreeTimerRef.current) {
+      window.clearTimeout(handsFreeTimerRef.current);
+      handsFreeTimerRef.current = null;
+    }
+    if (!handsFreeOpen || !handsFreePlaying || handsFreeWords.length === 0) {
+      return;
+    }
+
+    const safeIdx = handsFreeIndex % handsFreeWords.length;
+    const word = handsFreeWords[safeIdx];
+    if (!word) return;
+
+    let cancelled = false;
+
+    const advance = (nextPhase: 'jp' | 'fr' | 'ex', nextIdx: number, delayMs: number) => {
+      if (cancelled) return;
+      handsFreeTimerRef.current = window.setTimeout(() => {
+        if (cancelled) return;
+        setHandsFreeIndex(nextIdx);
+        setHandsFreePhase(nextPhase);
+      }, delayMs);
+    };
+
+    if (handsFreePhase === 'jp') {
+      speakText(word.term, activeList?.targetLang ?? 'ja-JP', {
+        rate: 0.9,
+        onEnd: () => advance('fr', safeIdx, 1100),
+      });
+    } else if (handsFreePhase === 'fr') {
+      speakText(word.translation, 'fr-FR', {
+        rate: 1.0,
+        onEnd: () => {
+          if (word.exampleSentence) {
+            advance('ex', safeIdx, 1000);
+          } else {
+            advance('jp', (safeIdx + 1) % handsFreeWords.length, 1300);
+          }
+        },
+      });
+    } else {
+      speakText(word.exampleSentence || word.term, activeList?.targetLang ?? 'ja-JP', {
+        rate: 0.9,
+        onEnd: () =>
+          advance('jp', (safeIdx + 1) % handsFreeWords.length, 1400),
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      if (handsFreeTimerRef.current) {
+        window.clearTimeout(handsFreeTimerRef.current);
+        handsFreeTimerRef.current = null;
+      }
+    };
+  }, [
+    handsFreeOpen,
+    handsFreePlaying,
+    handsFreeIndex,
+    handsFreePhase,
+    handsFreeWords,
+    activeList?.targetLang,
+  ]);
+
+  // Stop audio when unmounting
+  useEffect(() => {
+    return () => {
+      if (handsFreeTimerRef.current) {
+        window.clearTimeout(handsFreeTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!activeList || activeList.words.length === 0) {
     return (
@@ -182,6 +291,75 @@ export const LearningPath: React.FC<LearningPathProps> = ({
 
   const standardLists = allDecks.filter((d) => !d.isGroup);
   const mergedGroups = allDecks.filter((d) => d.isGroup);
+
+  // 2A. Error Review words (wrongCount > 0 or mastery < 55)
+  const errorWords = [...activeList.words]
+    .filter((w) => w.wrongCount > 0 || (w.correctCount + w.wrongCount > 0 && w.mastery < 60))
+    .sort((a, b) => b.wrongCount - a.wrongCount || a.mastery - b.mastery);
+
+  const reviewTargetWords =
+    errorWords.length > 0
+      ? errorWords.slice(0, 8)
+      : [...activeList.words]
+          .sort((a, b) => a.mastery - b.mastery)
+          .slice(0, Math.min(6, activeList.words.length));
+
+  const handleStartErrorReview = (mode: 'mixed' | 'dictation' = 'mixed') => {
+    if (reviewTargetWords.length === 0) return;
+    const avgM = Math.round(
+      reviewTargetWords.reduce((acc, w) => acc + w.mastery, 0) /
+        reviewTargetWords.length,
+    );
+    const syntheticLevel: LevelUnit = {
+      id: `${activeList.id}:error-review`,
+      listId: activeList.id,
+      index: Math.max(1, levels.length),
+      title:
+        mode === 'dictation'
+          ? 'Dictée audio · Compréhension orale pure'
+          : errorWords.length > 0
+            ? `Révision des erreurs récentes (${reviewTargetWords.length} mots)`
+            : `Révision ciblée · Mots à renforcer (${reviewTargetWords.length} mots)`,
+      subtitle: `${reviewTargetWords.length} mots ciblés`,
+      words: reviewTargetWords,
+      isBoss: false,
+      stars: 0,
+      bestScore: 0,
+      completed: false,
+      unlocked: true,
+      masteryPercent: avgM,
+    };
+    onStartLesson(syntheticLevel, mode);
+  };
+
+  // 4B: Favorites review
+  const favoriteWords = activeList.words.filter((w) => Boolean(w.favorite));
+
+  const handleStartFavoritesReview = () => {
+    if (favoriteWords.length === 0) return;
+    const sample = favoriteWords.slice(0, 10);
+    const avgM = Math.round(
+      sample.reduce((acc, w) => acc + w.mastery, 0) / sample.length,
+    );
+    const syntheticLevel: LevelUnit = {
+      id: `${activeList.id}:favorites-review`,
+      listId: activeList.id,
+      index: Math.max(1, levels.length),
+      title: `Révision de mes favoris ⭐ (${sample.length} mots)`,
+      subtitle: `${sample.length} mots marqués en favoris`,
+      words: sample,
+      isBoss: false,
+      stars: 0,
+      bestScore: 0,
+      completed: false,
+      unlocked: true,
+      masteryPercent: avgM,
+    };
+    onStartLesson(syntheticLevel, 'mixed');
+  };
+
+  const currentHandsFreeWord =
+    handsFreeWords[handsFreeIndex % Math.max(1, handsFreeWords.length)];
 
   return (
     <div className="space-y-6">
@@ -275,6 +453,162 @@ export const LearningPath: React.FC<LearningPathProps> = ({
             />
           </div>
         </div>
+
+        {/* 2C & 4B: Quick toolbar for Hands-Free Audio Loop & Favorites Review */}
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3.5 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => {
+              if (handsFreeOpen) {
+                setHandsFreePlaying(false);
+                stopSpeaking();
+                setHandsFreeOpen(false);
+              } else {
+                setHandsFreeOpen(true);
+                setHandsFreePhase('jp');
+                setHandsFreePlaying(true);
+              }
+            }}
+            className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              handsFreeOpen
+                ? 'border-sky-500 bg-sky-600 text-white'
+                : 'border-sky-200 bg-sky-50/80 text-sky-900 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-900/50'
+            }`}
+          >
+            <Headphones className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {handsFreeOpen
+                ? 'Fermer le mode Mains libres'
+                : 'Mode Mains libres (Audio continu)'}
+            </span>
+          </button>
+
+          {favoriteWords.length > 0 && (
+            <button
+              type="button"
+              onClick={handleStartFavoritesReview}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+            >
+              <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />
+              <span>Réviser mes favoris ({favoriteWords.length})</span>
+            </button>
+          )}
+        </div>
+
+        {/* 2C: Collapsible Hands-Free Audio Loop Player */}
+        {handsFreeOpen && currentHandsFreeWord && (
+          <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/70 p-4 dark:border-sky-800/80 dark:bg-sky-950/40">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-2.5 w-2.5 rounded-full bg-sky-500" />
+                <span className="text-xs font-bold text-sky-950 dark:text-sky-200">
+                  Écoute passive en boucle · Mot {(handsFreeIndex % handsFreeWords.length) + 1} / {handsFreeWords.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Fermer le lecteur mains libres"
+                onClick={() => {
+                  setHandsFreePlaying(false);
+                  stopSpeaking();
+                  setHandsFreeOpen(false);
+                }}
+                className="rounded-lg p-1 text-slate-500 hover:bg-sky-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-sky-900/50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 flex-1 rounded-xl border border-sky-200/80 bg-white/90 px-4 py-3 dark:border-sky-900 dark:bg-slate-900/90">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-jp text-xl font-bold text-slate-900 dark:text-slate-100">
+                    {currentHandsFreeWord.term}
+                  </span>
+                  {currentHandsFreeWord.reading &&
+                    currentHandsFreeWord.reading !== currentHandsFreeWord.term && (
+                      <span className="font-jp text-sm text-emerald-700 dark:text-emerald-400">
+                        ({currentHandsFreeWord.reading})
+                      </span>
+                    )}
+                  <span className="text-sm font-semibold text-sky-800 dark:text-sky-300">
+                    — {currentHandsFreeWord.translation}
+                  </span>
+                </div>
+                {currentHandsFreeWord.exampleSentence && (
+                  <div className="mt-1 font-jp text-xs text-slate-600 dark:text-slate-400">
+                    Ex : {currentHandsFreeWord.exampleSentence}
+                  </div>
+                )}
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <Volume2 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                  <span>
+                    Lecture :{' '}
+                    {handsFreePhase === 'jp'
+                      ? 'Terme japonais'
+                      : handsFreePhase === 'fr'
+                        ? 'Traduction française'
+                        : 'Phrase d’exemple'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  aria-label="Mot précédent"
+                  onClick={() => {
+                    stopSpeaking();
+                    setHandsFreePhase('jp');
+                    setHandsFreeIndex(
+                      (prev) =>
+                        (prev - 1 + handsFreeWords.length) % handsFreeWords.length,
+                    );
+                  }}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-sky-200 bg-white text-slate-700 hover:bg-sky-50 dark:border-sky-800 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <SkipBack className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (handsFreePlaying) {
+                      setHandsFreePlaying(false);
+                      stopSpeaking();
+                    } else {
+                      setHandsFreePlaying(true);
+                    }
+                  }}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-semibold text-white hover:bg-sky-700"
+                >
+                  {handsFreePlaying ? (
+                    <>
+                      <Pause className="h-4 w-4 shrink-0" />
+                      <span>Pause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-4 w-4 shrink-0 fill-current" />
+                      <span>Reprendre</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Mot suivant"
+                  onClick={() => {
+                    stopSpeaking();
+                    setHandsFreePhase('jp');
+                    setHandsFreeIndex((prev) => (prev + 1) % handsFreeWords.length);
+                  }}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-sky-200 bg-white text-slate-700 hover:bg-sky-50 dark:border-sky-800 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <SkipForward className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Selected Level Action Panel */}
@@ -302,17 +636,33 @@ export const LearningPath: React.FC<LearningPathProps> = ({
               </p>
             </div>
 
-            {/* Aligned 3-column primary action bar */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {/* Aligned 4-column primary action bar including Error Review (2A) & Dictation (2B) */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <button
                 type="button"
                 disabled={!activeLevel.unlocked}
                 onClick={() => onStartLesson(activeLevel, 'mixed')}
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
               >
                 <Play className="h-4 w-4 shrink-0 fill-current" />
                 <span>
                   {activeLevel.completed ? 'Rejouer la leçon' : 'Lancer la leçon'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStartErrorReview('mixed')}
+                className={`inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  errorWords.length > 0
+                    ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-900/50'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {errorWords.length > 0
+                    ? `Réviser mes erreurs (${errorWords.length})`
+                    : 'Réviser mots faibles'}
                 </span>
               </button>
               <button

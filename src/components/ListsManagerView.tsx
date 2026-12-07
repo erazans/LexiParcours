@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   Download,
@@ -14,6 +15,8 @@ import {
   Play,
   Plus,
   Search,
+  Star,
+  StickyNote,
   Trash2,
   Upload,
   Volume2,
@@ -65,6 +68,7 @@ interface ListsManagerViewProps {
       exampleSentence?: string;
       exampleTranslation?: string;
       phonetic?: string;
+      personalNote?: string;
     },
   ) => void;
   onUpdateWord: (
@@ -78,9 +82,11 @@ interface ListsManagerViewProps {
       phonetic?: string;
       exampleSentence?: string;
       exampleTranslation?: string;
+      personalNote?: string;
     },
   ) => void;
   onDeleteWord: (listId: string, wordId: string) => void;
+  onToggleFavorite?: (listId: string, wordId: string) => void;
   onStartListReview: (
     deck: VocabList,
     mode: 'mixed' | ExerciseType,
@@ -94,6 +100,107 @@ const SAMPLE_PASTE = `駅 ; gare ; えき ; eki ; 駅はここから近いです
 切符 ; billet ; きっぷ ; kippu ; 切符をかいます ; J'achète un billet
 食べる ; manger ; たべる ; taberu ; あさごはんを食べます ; Je prends le petit-déjeuner
 日本語 ; langue japonaise ; にほんご ; nihongo ; 日本語をべんきょうします ; J'étudie le japonais`;
+
+type GrammaticalFilter =
+  | 'all'
+  | 'verbs'
+  | 'adjectives'
+  | 'nouns'
+  | 'expressions'
+  | 'favorites';
+
+function classifyWordGrammaticalCategory(
+  word: VocabWord,
+): 'verbs' | 'adjectives' | 'nouns' | 'expressions' {
+  const cat = (word.category || '').toLowerCase();
+  const term = word.term.trim();
+  const tr = word.translation.trim().toLowerCase();
+
+  if (
+    cat.includes('verbe') ||
+    cat.includes('action') ||
+    term.endsWith('ます') ||
+    term.endsWith('する') ||
+    term.endsWith('くる') ||
+    term.endsWith('来る')
+  ) {
+    return 'verbs';
+  }
+  const firstFrWord = tr
+    .replace(/^(\(.*?\)\s*|s'|se\s+)/, '')
+    .split(/[\s,;/]+/)[0];
+  const frenchNonVerbNouns = new Set([
+    'hiver',
+    'mer',
+    'hier',
+    'cuillère',
+    'bière',
+    'verre',
+    'père',
+    'mère',
+    'frère',
+    'sœur',
+    'soir',
+    'noir',
+    'couloir',
+    'miroir',
+    'devoir',
+    'pouvoir',
+    'dîner',
+    'déjeuner',
+    'goûter',
+    'métier',
+    'quartier',
+    'cahier',
+    'papier',
+    'escalier',
+    'calendrier',
+    'policier',
+    'infirmier',
+    'cuisinier',
+  ]);
+  if (
+    firstFrWord &&
+    !frenchNonVerbNouns.has(firstFrWord) &&
+    (/^(être|avoir|aller|faire|dire|venir|voir|savoir|vouloir|pouvoir|devoir|prendre|mettre|boire|lire|écrire|dormir|partir|sortir|ouvrir|offrir|courir|servir|vivre|suivre|conduire|traduire|construire|attendre|entendre|répondre|vendre|perdre|descendre|comprendre|apprendre)$/.test(
+      firstFrWord,
+    ) ||
+      (firstFrWord.length > 3 &&
+        (firstFrWord.endsWith('er') ||
+          firstFrWord.endsWith('ir') ||
+          firstFrWord.endsWith('uire') ||
+          firstFrWord.endsWith('ndre')) &&
+        !/^(un|une|le|la|les|du|de|des|mon|ma|mes)\b/.test(tr)))
+  ) {
+    return 'verbs';
+  }
+
+  if (
+    cat.includes('salutation') ||
+    cat.includes('expression') ||
+    cat.includes('politesse') ||
+    /[！？!?。]/.test(term) ||
+    /^(bonjour|bonsoir|salut|merci|pardon|excusez|au revoir|bonne nuit|enchanté|s'il vous plaît|je vous en prie|bienvenue|à bientôt|bon appétit)/.test(
+      tr,
+    )
+  ) {
+    return 'expressions';
+  }
+
+  if (
+    cat.includes('adjectif') ||
+    cat.includes('qualité') ||
+    cat.includes('couleur') ||
+    /\(na\)|\(i\)|adj\./i.test(tr) ||
+    /^(grand|petit|nouveau|vieux|ancien|bon|mauvais|chaud|froid|cher|bon marché|facile|difficile|intéressant|amusant|délicieux|joli|beau|propre|calme|animé|célèbre|gentil|pratique|occupé|proche|loin|haut|bas|long|court|rapide|lent|clair|sombre|lourd|léger)(\b|\/|\s|\()/.test(
+      tr,
+    )
+  ) {
+    return 'adjectives';
+  }
+
+  return 'nouns';
+}
 
 export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   lists,
@@ -111,6 +218,7 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   onAddWord,
   onUpdateWord,
   onDeleteWord,
+  onToggleFavorite,
   onStartListReview,
   onGoToLearn,
   onGoToFlashcards,
@@ -120,6 +228,8 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   );
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [grammaticalFilter, setGrammaticalFilter] =
+    useState<GrammaticalFilter>('all');
   const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(
     null,
   );
@@ -129,6 +239,9 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   const [newTranslation, setNewTranslation] = useState('');
   const [newExample, setNewExample] = useState('');
   const [newExampleTr, setNewExampleTr] = useState('');
+  const [pendingSingleDuplicate, setPendingSingleDuplicate] = useState<{
+    originLists: string[];
+  } | null>(null);
 
   // Inline word editing state
   const [editingWordId, setEditingWordId] = useState<string | null>(null);
@@ -139,9 +252,11 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   const [editPhonetic, setEditPhonetic] = useState('');
   const [editExample, setEditExample] = useState('');
   const [editExampleTr, setEditExampleTr] = useState('');
+  const [editPersonalNote, setEditPersonalNote] = useState('');
 
   useEffect(() => {
     setEditingWordId(null);
+    setPendingSingleDuplicate(null);
   }, [activeList?.id]);
 
   // Group creator state
@@ -160,25 +275,106 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   const [isParsingPdf, setIsParsingPdf] = useState(false);
   const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
   const [importBanner, setImportBanner] = useState<string | null>(null);
+  const [keepImportDuplicates, setKeepImportDuplicates] = useState(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Item 24: Map every existing term across all lists -> array of origin list names
+  const existingTermOriginsMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const l of lists) {
+      for (const w of l.words) {
+        const key = w.term.trim().toLowerCase();
+        if (!key) continue;
+        const arr = map.get(key) ?? [];
+        if (!arr.includes(l.name)) {
+          arr.push(l.name);
+        }
+        map.set(key, arr);
+      }
+    }
+    return map;
+  }, [lists]);
 
   const parsedPreview = useMemo(
     () => parseImportedVocabulary(rawImportText),
     [rawImportText],
   );
 
+  // Item 24: Annotate each imported word with duplicate origin list names
+  const annotatedImportWords = useMemo(() => {
+    const seenInBatch = new Set<string>();
+    return parsedPreview.words.map((w) => {
+      const key = w.term.trim().toLowerCase();
+      const existingOrigins = existingTermOriginsMap.get(key) ?? [];
+      const origins = [...existingOrigins];
+      if (seenInBatch.has(key)) {
+        origins.push('Texte d’import actuel (doublon interne)');
+      }
+      seenInBatch.add(key);
+      return {
+        word: w,
+        isDuplicate: origins.length > 0,
+        originLists: origins,
+      };
+    });
+  }, [parsedPreview.words, existingTermOriginsMap]);
+
+  const importDuplicateCount = useMemo(
+    () => annotatedImportWords.filter((item) => item.isDuplicate).length,
+    [annotatedImportWords],
+  );
+
+  const effectiveImportWords = useMemo(() => {
+    if (keepImportDuplicates) {
+      return annotatedImportWords.map((item) => item.word);
+    }
+    return annotatedImportWords
+      .filter((item) => !item.isDuplicate)
+      .map((item) => item.word);
+  }, [annotatedImportWords, keepImportDuplicates]);
+
+  // Item 26: Counts per grammatical category in activeList
+  const categoryCounts = useMemo(() => {
+    const counts = {
+      all: 0,
+      verbs: 0,
+      adjectives: 0,
+      nouns: 0,
+      expressions: 0,
+      favorites: 0,
+    };
+    if (!activeList) return counts;
+    counts.all = activeList.words.length;
+    for (const w of activeList.words) {
+      if (w.favorite) counts.favorites += 1;
+      const g = classifyWordGrammaticalCategory(w);
+      counts[g] += 1;
+    }
+    return counts;
+  }, [activeList]);
+
   const filteredWords = useMemo(() => {
     if (!activeList) return [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return activeList.words;
-    return activeList.words.filter(
-      (w) =>
+    return activeList.words.filter((w) => {
+      if (grammaticalFilter === 'favorites' && !w.favorite) return false;
+      if (
+        grammaticalFilter !== 'all' &&
+        grammaticalFilter !== 'favorites' &&
+        classifyWordGrammaticalCategory(w) !== grammaticalFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         w.term.toLowerCase().includes(q) ||
         w.translation.toLowerCase().includes(q) ||
         (w.reading?.toLowerCase().includes(q) ?? false) ||
-        (w.exampleSentence?.toLowerCase().includes(q) ?? false),
-    );
-  }, [activeList, searchQuery]);
+        (w.exampleSentence?.toLowerCase().includes(q) ?? false) ||
+        (w.personalNote?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [activeList, searchQuery, grammaticalFilter]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -230,26 +426,26 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   };
 
   const handleConfirmImport = () => {
-    if (parsedPreview.words.length === 0) return;
+    if (effectiveImportWords.length === 0) return;
 
     if (importDestination === 'append' && activeList && !activeList.isGroup) {
-      onAppendWords(activeList.id, parsedPreview.words);
+      onAppendWords(activeList.id, effectiveImportWords);
       setImportBanner(
-        `${parsedPreview.words.length} mots ajoutés à « ${activeList.name} ».`,
+        `${effectiveImportWords.length} mots ajoutés à « ${activeList.name} ».`,
       );
     } else {
       const langLabel = getLanguageOption(newListLang).label;
       const finalName =
         newListName.trim() ||
-        `${langLabel} — Ma liste (${parsedPreview.words.length} mots)`;
+        `${langLabel} — Ma liste (${effectiveImportWords.length} mots)`;
       onCreateList({
         name: finalName,
-        description: `Liste personnalisée importée (${parsedPreview.words.length} mots).`,
+        description: `Liste personnalisée importée (${effectiveImportWords.length} mots).`,
         targetLang: newListLang,
-        words: parsedPreview.words,
+        words: effectiveImportWords,
       });
       setImportBanner(
-        `Liste « ${finalName} » créée avec ${parsedPreview.words.length} mots.`,
+        `Liste « ${finalName} » créée avec ${effectiveImportWords.length} mots.`,
       );
     }
 
@@ -259,8 +455,7 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
     setMode('manage');
   };
 
-  const handleAddSingleWord = (e: React.FormEvent) => {
-    e.preventDefault();
+  const commitAddSingleWord = () => {
     if (
       !activeList ||
       activeList.isGroup ||
@@ -279,6 +474,26 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
     setNewTranslation('');
     setNewExample('');
     setNewExampleTr('');
+    setPendingSingleDuplicate(null);
+  };
+
+  const handleAddSingleWord = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !activeList ||
+      activeList.isGroup ||
+      !newTerm.trim() ||
+      !newTranslation.trim()
+    ) {
+      return;
+    }
+    const key = newTerm.trim().toLowerCase();
+    const origins = existingTermOriginsMap.get(key) ?? [];
+    if (origins.length > 0 && !pendingSingleDuplicate) {
+      setPendingSingleDuplicate({originLists: origins});
+      return;
+    }
+    commitAddSingleWord();
   };
 
   const handleStartEditWord = (word: VocabWord) => {
@@ -290,6 +505,7 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
     setEditPhonetic(word.phonetic ?? '');
     setEditExample(word.exampleSentence ?? '');
     setEditExampleTr(word.exampleTranslation ?? '');
+    setEditPersonalNote(word.personalNote ?? '');
   };
 
   const handleCancelEditWord = () => {
@@ -316,6 +532,7 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
       phonetic: isJapanese ? undefined : editPhonetic,
       exampleSentence: editExample,
       exampleTranslation: editExampleTr,
+      personalNote: editPersonalNote,
     });
     setEditingWordId(null);
   };
@@ -565,15 +782,20 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
             />
           </div>
 
-          {/* Live parse preview */}
-          {parsedPreview.words.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+          {/* Live parse preview with Item 24 Duplicate Detection & Origin Lists */}
+          {annotatedImportWords.length > 0 && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
                 <span>
-                  Aperçu : {parsedPreview.words.length}{' '}
-                  {parsedPreview.words.length > 1
+                  Aperçu : {annotatedImportWords.length}{' '}
+                  {annotatedImportWords.length > 1
                     ? 'mots détectés'
                     : 'mot détecté'}
+                  {importDuplicateCount > 0 && (
+                    <span className="ml-2 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-950/70 dark:text-amber-300">
+                      {importDuplicateCount} doublon{importDuplicateCount > 1 ? 's' : ''} détecté{importDuplicateCount > 1 ? 's' : ''}
+                    </span>
+                  )}
                 </span>
                 {parsedPreview.skippedLines > 0 && (
                   <span className="text-amber-700 dark:text-amber-400">
@@ -581,25 +803,79 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
                   </span>
                 )}
               </div>
-              <div className="mt-3 max-h-52 divide-y divide-slate-200/70 overflow-y-auto dark:divide-slate-700">
-                {parsedPreview.words.slice(0, 15).map((w) => (
-                  <div
-                    key={w.id}
-                    className="flex items-center justify-between gap-4 py-2 text-sm"
-                  >
-                    <div className="flex items-baseline gap-2 min-w-0">
-                      <span className="font-jp font-semibold text-slate-900 truncate dark:text-slate-100">
-                        {w.term}
-                      </span>
-                      {w.reading && w.reading !== w.term && (
-                        <span className="font-jp text-xs text-emerald-700 dark:text-emerald-400">
-                          ({w.reading})
-                        </span>
-                      )}
+
+              {importDuplicateCount > 0 && (
+                <div className="flex flex-col gap-2.5 rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-amber-700/80 dark:bg-amber-950/40">
+                  <div className="flex items-start gap-2 text-xs text-amber-950 dark:text-amber-200">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <div>
+                      <div className="font-bold">
+                        {importDuplicateCount} mot{importDuplicateCount > 1 ? 's existent' : ' existe'} déjà dans vos listes (provenance indiquée ci-dessous).
+                      </div>
+                      <div className="mt-0.5 opacity-90">
+                        Choisissez si vous souhaitez laisser les doublons ou les ignorer lors de l’import :
+                      </div>
                     </div>
-                    <span className="text-slate-600 truncate dark:text-slate-300">
-                      {w.translation}
-                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-white/80 p-1 shrink-0 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => setKeepImportDuplicates(true)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        keepImportDuplicates
+                          ? 'bg-amber-600 text-white shadow-2xs'
+                          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      Laisser les doublons
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKeepImportDuplicates(false)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        !keepImportDuplicates
+                          ? 'bg-emerald-600 text-white shadow-2xs'
+                          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      Ignorer les doublons
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="max-h-56 divide-y divide-slate-200/70 overflow-y-auto dark:divide-slate-700">
+                {annotatedImportWords.slice(0, 20).map((item) => (
+                  <div
+                    key={item.word.id}
+                    className={`flex flex-col gap-1 py-2 text-sm sm:flex-row sm:items-center sm:justify-between ${
+                      item.isDuplicate && !keepImportDuplicates
+                        ? 'opacity-45 line-through'
+                        : ''
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+                      <span className="font-jp font-semibold text-slate-900 dark:text-slate-100">
+                        {item.word.term}
+                      </span>
+                      {item.word.reading &&
+                        item.word.reading !== item.word.term && (
+                          <span className="font-jp text-xs text-emerald-700 dark:text-emerald-400">
+                            ({item.word.reading})
+                          </span>
+                        )}
+                      <span className="text-slate-500 dark:text-slate-300">
+                        → {item.word.translation}
+                      </span>
+                    </div>
+                    {item.isDuplicate && (
+                      <span className="inline-flex items-center gap-1 self-start rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 sm:self-auto shrink-0 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                        <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span>
+                          Doublon de : {item.originLists.join(' · ')}
+                        </span>
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -616,11 +892,11 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={parsedPreview.words.length === 0}
+              disabled={effectiveImportWords.length === 0}
               onClick={handleConfirmImport}
               className="min-h-[44px] rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
             >
-              Valider l’import ({parsedPreview.words.length})
+              Valider l’import ({effectiveImportWords.length})
             </button>
           </div>
         </section>
@@ -997,49 +1273,146 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
 
               {/* Add word form (only for non-group individual lists) */}
               {!activeList.isGroup && (
-                <form
-                  onSubmit={handleAddSingleWord}
-                  className="mt-5 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800 dark:bg-slate-800/50"
-                >
-                  <input
-                    type="text"
-                    required
-                    value={newTerm}
-                    onChange={(e) => setNewTerm(e.target.value)}
-                    placeholder={`Mot (${getLanguageOption(activeList.targetLang).label})`}
-                    className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={newTranslation}
-                    onChange={(e) => setNewTranslation(e.target.value)}
-                    placeholder="Traduction (Français)"
-                    className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
-                  />
-                  <input
-                    type="text"
-                    value={newExample}
-                    onChange={(e) => setNewExample(e.target.value)}
-                    placeholder="Phrase d’exemple (optionnel)"
-                    className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
-                  />
-                  <input
-                    type="text"
-                    value={newExampleTr}
-                    onChange={(e) => setNewExampleTr(e.target.value)}
-                    placeholder="Traduction phrase (optionnel)"
-                    className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
-                  />
-                  <button
-                    type="submit"
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                <div className="mt-5 space-y-3">
+                  <form
+                    onSubmit={handleAddSingleWord}
+                    className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800 dark:bg-slate-800/50"
                   >
-                    <Plus className="h-4 w-4 shrink-0" />
-                    <span>Ajouter</span>
-                  </button>
-                </form>
+                    <input
+                      type="text"
+                      required
+                      value={newTerm}
+                      onChange={(e) => {
+                        setNewTerm(e.target.value);
+                        if (pendingSingleDuplicate) {
+                          setPendingSingleDuplicate(null);
+                        }
+                      }}
+                      placeholder={`Mot (${getLanguageOption(activeList.targetLang).label})`}
+                      className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={newTranslation}
+                      onChange={(e) => setNewTranslation(e.target.value)}
+                      placeholder="Traduction (Français)"
+                      className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    />
+                    <input
+                      type="text"
+                      value={newExample}
+                      onChange={(e) => setNewExample(e.target.value)}
+                      placeholder="Phrase d’exemple (optionnel)"
+                      className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    />
+                    <input
+                      type="text"
+                      value={newExampleTr}
+                      onChange={(e) => setNewExampleTr(e.target.value)}
+                      placeholder="Traduction phrase (optionnel)"
+                      className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-4 w-4 shrink-0" />
+                      <span>Ajouter</span>
+                    </button>
+                  </form>
+
+                  {/* Item 24: Single-word duplicate confirmation banner with origin list(s) */}
+                  {pendingSingleDuplicate && (
+                    <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50/90 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-amber-700 dark:bg-amber-950/45">
+                      <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-950 dark:text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <div>
+                          <div className="font-bold">
+                            Doublon détecté : « {newTerm.trim()} » existe déjà !
+                          </div>
+                          <div className="mt-0.5 text-xs">
+                            Provenance du doublon :{' '}
+                            <span className="font-semibold underline">
+                              {pendingSingleDuplicate.originLists.join(' · ')}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPendingSingleDuplicate(null)}
+                          className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="button"
+                          onClick={commitAddSingleWord}
+                          className="min-h-[38px] rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                        >
+                          Laisser le doublon (ajouter quand même)
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
+
+              {/* Item 26: Grammatical Category Filter Pills */}
+              <div className="mt-4 flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1.5 dark:bg-slate-800/80">
+                {(
+                  [
+                    {
+                      id: 'all' as GrammaticalFilter,
+                      label: 'Tous',
+                      count: categoryCounts.all,
+                    },
+                    {
+                      id: 'verbs' as GrammaticalFilter,
+                      label: 'Verbes',
+                      count: categoryCounts.verbs,
+                    },
+                    {
+                      id: 'adjectives' as GrammaticalFilter,
+                      label: 'Adjectifs',
+                      count: categoryCounts.adjectives,
+                    },
+                    {
+                      id: 'nouns' as GrammaticalFilter,
+                      label: 'Noms',
+                      count: categoryCounts.nouns,
+                    },
+                    {
+                      id: 'expressions' as GrammaticalFilter,
+                      label: 'Expressions',
+                      count: categoryCounts.expressions,
+                    },
+                    {
+                      id: 'favorites' as GrammaticalFilter,
+                      label: 'Favoris ⭐',
+                      count: categoryCounts.favorites,
+                    },
+                  ]
+                ).map((pill) => {
+                  const active = grammaticalFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setGrammaticalFilter(pill.id)}
+                      className={`min-h-[36px] flex-1 basis-auto rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-white text-emerald-700 shadow-2xs dark:bg-slate-950 dark:text-emerald-400'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                      }`}
+                    >
+                      {pill.label} ({pill.count})
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Word list rows with furigana on example sentences */}
               <div className="mt-5 divide-y divide-slate-100 dark:divide-slate-800">
@@ -1177,6 +1550,20 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
                                 className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                               />
                             </div>
+                            <div className="sm:col-span-2">
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                Note personnelle / Astuce mémo (optionnel)
+                              </label>
+                              <input
+                                type="text"
+                                value={editPersonalNote}
+                                onChange={(e) =>
+                                  setEditPersonalNote(e.target.value)
+                                }
+                                placeholder="Ex. Moyen mnémotechnique, nuance grammaticale..."
+                                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                              />
+                            </div>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -1251,6 +1638,12 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
                                 />
                               </div>
                             )}
+                            {word.personalNote && (
+                              <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50/80 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                                <StickyNote className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                                <span>{word.personalNote}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -1258,6 +1651,36 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
                           <span className="hidden font-mono text-xs font-medium text-slate-500 tabular-nums sm:inline sm:mr-1 dark:text-slate-400">
                             {word.mastery}%
                           </span>
+                          {onToggleFavorite && (
+                            <button
+                              type="button"
+                              aria-label={
+                                word.favorite
+                                  ? `Retirer ${word.term} des favoris`
+                                  : `Marquer ${word.term} en favori`
+                              }
+                              title={
+                                word.favorite
+                                  ? 'Retirer des favoris'
+                                  : 'Ajouter aux favoris ⭐'
+                              }
+                              onClick={() =>
+                                onToggleFavorite(
+                                  word.sourceListId ?? activeList.id,
+                                  word.id,
+                                )
+                              }
+                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                                word.favorite
+                                  ? 'bg-amber-50 text-amber-500 dark:bg-amber-950/60 dark:text-amber-400'
+                                  : 'text-slate-400 hover:bg-amber-50/70 hover:text-amber-500 dark:hover:bg-amber-950/40 dark:hover:text-amber-400'
+                              }`}
+                            >
+                              <Star
+                                className={`h-4 w-4 ${word.favorite ? 'fill-current' : ''}`}
+                              />
+                            </button>
+                          )}
                           {!activeList.isGroup && (
                             <>
                               <button
