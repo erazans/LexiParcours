@@ -152,54 +152,6 @@ export function stopSpeaking(): void {
   activeUtteranceRef = null;
 }
 
-const SPEECH_VOICE_STORAGE_KEY = 'lexiparcours_jp_voice_pref_v1';
-
-export type JapaneseVoicePreference = 'auto' | 'female' | 'male' | string;
-
-export function getJapaneseVoicePreference(): JapaneseVoicePreference {
-  if (typeof window === 'undefined') return 'auto';
-  try {
-    return localStorage.getItem(SPEECH_VOICE_STORAGE_KEY) || 'auto';
-  } catch {
-    return 'auto';
-  }
-}
-
-export function setJapaneseVoicePreference(pref: JapaneseVoicePreference): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(SPEECH_VOICE_STORAGE_KEY, pref);
-    window.dispatchEvent(
-      new CustomEvent('lexiparcours:speech-voice-change', {detail: pref}),
-    );
-  } catch {
-    // Ignore storage error
-  }
-}
-
-export function getAvailableJapaneseVoices(): {
-  id: string;
-  name: string;
-  lang: string;
-}[] {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return [];
-  }
-  const voices =
-    cachedVoices.length > 0
-      ? cachedVoices
-      : window.speechSynthesis.getVoices();
-  if (voices.length > 0) cachedVoices = voices;
-
-  return voices
-    .filter((v) => v.lang.toLowerCase().startsWith('ja'))
-    .map((v) => ({
-      id: v.voiceURI || v.name,
-      name: v.name,
-      lang: v.lang,
-    }));
-}
-
 function findMatchingVoice(lang: string): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return null;
@@ -212,40 +164,6 @@ function findMatchingVoice(lang: string): SpeechSynthesisVoice | null {
 
   const targetLower = lang.toLowerCase();
   const prefix = targetLower.split('-')[0];
-  const isJa = prefix === 'ja';
-  const voicePref = isJa ? getJapaneseVoicePreference() : 'auto';
-
-  const jaVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('ja'));
-  if (isJa && jaVoices.length > 0) {
-    if (
-      voicePref !== 'auto' &&
-      voicePref !== 'female' &&
-      voicePref !== 'male'
-    ) {
-      const specific = jaVoices.find(
-        (v) => v.voiceURI === voicePref || v.name === voicePref,
-      );
-      if (specific) return specific;
-    }
-
-    if (voicePref === 'male') {
-      const maleVoice = jaVoices.find((v) =>
-        /keita|ichiro|otoya|hattori|takumi|daichi|male|homme|masculin/i.test(
-          v.name,
-        ),
-      );
-      if (maleVoice) return maleVoice;
-    }
-
-    if (voicePref === 'female') {
-      const femaleVoice = jaVoices.find((v) =>
-        /nanami|haruka|kyoko|ayumi|o-ren|sayaka|mizuki|female|femme|google/i.test(
-          v.name,
-        ),
-      );
-      if (femaleVoice) return femaleVoice;
-    }
-  }
 
   // Prefer native/online high-quality voices matching exact BCP-47 tag
   const exact = voices.filter((v) => v.lang.toLowerCase() === targetLower);
@@ -281,7 +199,6 @@ function speakWithBrowserSynthesis(
 
   const matchingVoice = findMatchingVoice(lang);
   const isJa = lang.toLowerCase().startsWith('ja');
-  const voicePref = isJa ? getJapaneseVoicePreference() : 'auto';
 
   // If no Japanese voice is installed on the OS (very common on French Windows),
   // convert to pronounceable romaji so the default voice actually speaks it instead of staying silent!
@@ -297,20 +214,7 @@ function speakWithBrowserSynthesis(
       utterance.lang = spokenLang;
       utterance.rate = Math.max(0.5, Math.min(1.4, rate));
       utterance.volume = 1;
-      if (isJa) {
-        if (voicePref === 'male') {
-          const isAlreadyMaleNamed =
-            matchingVoice &&
-            /keita|ichiro|otoya|hattori|takumi|daichi|male/i.test(
-              matchingVoice.name,
-            );
-          utterance.pitch = isAlreadyMaleNamed ? 0.96 : 0.78;
-        } else if (voicePref === 'female') {
-          utterance.pitch = 1.08;
-        } else {
-          utterance.pitch = 1.0;
-        }
-      }
+      utterance.pitch = 1.0;
       if (matchingVoice) {
         utterance.voice = matchingVoice;
       }
@@ -442,17 +346,6 @@ export function speakText(
   const baseRate = options?.rate ?? 0.95;
   const rate = globalMode === 'slow' ? Math.min(baseRate, 0.72) : baseRate;
   const isJa = lang.toLowerCase().startsWith('ja');
-  const voicePref = isJa ? getJapaneseVoicePreference() : 'auto';
-
-  // If the user explicitly chose a specific system voice or Masculine/Féminine and a native Japanese
-  // Web Speech voice is installed on the device, prioritize Web Speech synthesis so the chosen voice/pitch is used.
-  if (isJa && voicePref !== 'auto' && !window.LexiAndroidTts) {
-    const matchedVoice = findMatchingVoice(lang);
-    if (matchedVoice && matchedVoice.lang.toLowerCase().startsWith('ja')) {
-      const ok = speakWithBrowserSynthesis(cleanText, lang, rate, mySeq, options);
-      if (ok) return;
-    }
-  }
 
   // Android native bridge: avoids Android WebView's missing speechSynthesis & missing /api/tts route
   if (window.LexiAndroidTts) {
@@ -491,18 +384,7 @@ export function speakText(
     if (blobUrl) {
       try {
         const audio = new Audio(blobUrl);
-        if (isJa && voicePref === 'male') {
-          (
-            audio as HTMLAudioElement & {
-              preservesPitch?: boolean;
-              mozPreservesPitch?: boolean;
-              webkitPreservesPitch?: boolean;
-            }
-          ).preservesPitch = false;
-          audio.playbackRate = Math.max(0.55, Math.min(1.15, rate * 0.86));
-        } else {
-          audio.playbackRate = Math.max(0.55, Math.min(1.3, rate));
-        }
+        audio.playbackRate = Math.max(0.55, Math.min(1.3, rate));
         activeAudioEl = audio;
 
         audio.onplay = () => {

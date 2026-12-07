@@ -190,7 +190,6 @@ export interface UserProgress {
   notifications: NotificationSettings;
   notificationFeed: AppNotification[];
   speechRate?: 'normal' | 'slow';
-  speechVoice?: string;
   studyHistory?: string[]; // Array of YYYY-MM-DD study dates
   workbookScores?: Record<string, {correct: number; total: number; updatedAt: number}>;
   streakFreezeEnabled?: boolean;

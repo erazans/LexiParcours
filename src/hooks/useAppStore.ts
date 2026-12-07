@@ -1212,7 +1212,6 @@ export function useAppStore() {
       readingDisplayMode?: ReadingDisplayMode;
       progressiveKanji?: boolean;
       streakFreezeEnabled?: boolean;
-      speechVoice?: string;
     }) => {
       if (patch.theme === 'light' || patch.theme === 'dark') {
         try {
@@ -1243,7 +1242,7 @@ export function useAppStore() {
   const exportFullBackupJson = useCallback(() => {
     const payload = {
       app: 'LexiParcours',
-      version: '1.2.0',
+      version: '1.2.1',
       exportedAt: Date.now(),
       lists,
       listGroups,

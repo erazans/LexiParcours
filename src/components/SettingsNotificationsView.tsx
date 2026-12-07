@@ -38,12 +38,8 @@ import {
   UserProgress,
 } from '../types/vocab';
 import {
-  getAvailableJapaneseVoices,
   getGlobalSpeechRateMode,
-  getJapaneseVoicePreference,
-  JapaneseVoicePreference,
   setGlobalSpeechRateMode,
-  setJapaneseVoicePreference,
   speakText,
 } from '../utils/speech';
 import {AppUpdatePanel} from './AppUpdatePanel';
@@ -78,7 +74,6 @@ interface SettingsNotificationsViewProps {
     readingDisplayMode?: ReadingDisplayMode;
     progressiveKanji?: boolean;
     streakFreezeEnabled?: boolean;
-    speechVoice?: string;
   }) => void;
   onExportBackupJson?: () => string;
   onImportBackupJson?: (rawJson: string) => {ok: boolean; message: string};
@@ -142,17 +137,6 @@ export const SettingsNotificationsView: React.FC<
   const [speechRateMode, setSpeechRateMode] = useState<'normal' | 'slow'>(() =>
     getGlobalSpeechRateMode(),
   );
-  const [voicePref, setVoicePref] = useState<JapaneseVoicePreference>(() =>
-    progress.speechVoice || getJapaneseVoicePreference(),
-  );
-  const availableJaVoices = getAvailableJapaneseVoices();
-
-  const handleSelectSpeechVoice = (next: JapaneseVoicePreference) => {
-    setJapaneseVoicePreference(next);
-    setVoicePref(next);
-    onUpdatePreferences({speechVoice: next});
-    speakText('こんにちは、日本語の音声テストです。', 'ja-JP');
-  };
 
   const [permissionState, setPermissionState] = useState<string>(() =>
     getSystemNotificationPermission(),
@@ -452,101 +436,6 @@ export const SettingsNotificationsView: React.FC<
                   <span>1.0x · Normal</span>
                 </button>
               </div>
-            </div>
-          </section>
-
-          {/* 29: Japanese Voice Selector (Masculine / Féminine / Système) */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-400">
-                    <Volume2 className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-                      Sélecteur de voix japonaise
-                    </h2>
-                    <p className="text-sm text-slate-600 dark:text-slate-400">
-                      Choisissez entre la voix système par défaut, un timbre féminin ou masculin, ou une voix japonaise installée sur votre appareil.
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    speakText('こんにちは、日本語の音声テストです。', 'ja-JP')
-                  }
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <Volume2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>Tester la voix</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {[
-                  {
-                    id: 'auto',
-                    label: 'Système (Auto)',
-                    desc: 'Voix japonaise optimale par défaut',
-                  },
-                  {
-                    id: 'female',
-                    label: 'Voix Féminine',
-                    desc: 'Timbre clair et aigu (Nanami / Kyoko)',
-                  },
-                  {
-                    id: 'male',
-                    label: 'Voix Masculine',
-                    desc: 'Timbre grave et posé (Keita / Ichiro)',
-                  },
-                ].map((opt) => {
-                  const active = voicePref === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleSelectSpeechVoice(opt.id)}
-                      className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-colors ${
-                        active
-                          ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-200 dark:border-emerald-500 dark:bg-emerald-950/50 dark:ring-emerald-900'
-                          : 'border-slate-200 bg-white hover:border-emerald-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-emerald-700'
-                      }`}
-                    >
-                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                        {opt.label}
-                      </span>
-                      <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        {opt.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {availableJaVoices.length > 0 && (
-                <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
-                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Voix japonaises détectées sur cet appareil ({availableJaVoices.length}) :
-                  </span>
-                  <select
-                    value={voicePref}
-                    onChange={(e) => handleSelectSpeechVoice(e.target.value)}
-                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                  >
-                    <option value="auto">Système (Automatique)</option>
-                    <option value="female">Profil : Voix Féminine</option>
-                    <option value="male">Profil : Voix Masculine</option>
-                    {availableJaVoices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.lang})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
             </div>
           </section>
 

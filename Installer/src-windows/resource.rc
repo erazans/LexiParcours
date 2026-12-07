@@ -5,8 +5,8 @@
 102 RCDATA "WebView2Loader.dll"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,2,0,0
- PRODUCTVERSION 1,2,0,0
+ FILEVERSION 1,2,1,0
+ PRODUCTVERSION 1,2,1,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -19,11 +19,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LexiParcours"
             VALUE "FileDescription", "LexiParcours - Application Windows dediee (Japonais, Kana, Kanji, Vocabulaire)"
-            VALUE "FileVersion", "1.2.0.0"
+            VALUE "FileVersion", "1.2.1.0"
             VALUE "InternalName", "LexiParcours"
             VALUE "OriginalFilename", "LexiParcours-Windows.exe"
             VALUE "ProductName", "LexiParcours"
-            VALUE "ProductVersion", "1.2.0.0"
+            VALUE "ProductVersion", "1.2.1.0"
         END
     END
     BLOCK "VarFileInfo"
