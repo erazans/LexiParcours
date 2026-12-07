@@ -692,7 +692,7 @@ export const SettingsNotificationsView: React.FC<
               Aucune notification récente.
             </p>
           ) : (
-            progress.notificationFeed.slice(0, 6).map((item) => (
+            progress.notificationFeed.slice(0, 5).map((item) => (
               <div
                 key={item.id}
                 className="flex items-start justify-between gap-4 py-3.5"

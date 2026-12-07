@@ -198,16 +198,10 @@ export default function App() {
       label: 'Paramètres',
       mobileLabel: 'Réglages',
       icon: Settings,
-      badge:
-        store.unreadNotificationsCount + (updater.hasUpdate ? 1 : 0) > 0
-          ? store.unreadNotificationsCount + (updater.hasUpdate ? 1 : 0)
-          : undefined,
     },
   ];
 
   const mobileNavItems = navItems.filter((item) => item.id !== 'settings');
-  const settingsBadgeCount =
-    store.unreadNotificationsCount + (updater.hasUpdate ? 1 : 0);
 
   if (session) {
     return (
@@ -291,14 +285,6 @@ export default function App() {
               }`}
             >
               <Settings className="h-4 w-4" />
-              {settingsBadgeCount > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 font-mono text-[10px] font-bold text-white"
-                >
-                  {settingsBadgeCount}
-                </span>
-              )}
             </button>
           </div>
         </div>

@@ -172,7 +172,7 @@ function loadProgress(firstListId: string): UserProgress {
           ...(parsed.notifications ?? {}),
         },
         notificationFeed: Array.isArray(parsed.notificationFeed)
-          ? parsed.notificationFeed
+          ? parsed.notificationFeed.slice(0, 5)
           : defaultProgress(firstListId).notificationFeed,
       };
     }
@@ -363,6 +363,9 @@ export function useAppStore() {
         const incomingProgress = patch.progress;
         setProgress((prev) => ({
           ...incomingProgress,
+          notificationFeed: Array.isArray(incomingProgress.notificationFeed)
+            ? incomingProgress.notificationFeed.slice(0, 5)
+            : prev.notificationFeed.slice(0, 5),
           theme: prev.theme,
         }));
       }
@@ -509,7 +512,7 @@ export function useAppStore() {
       };
       setProgress((prev) => ({
         ...prev,
-        notificationFeed: [item, ...prev.notificationFeed].slice(0, 20),
+        notificationFeed: [item, ...prev.notificationFeed].slice(0, 5),
       }));
       if (triggerSystem) {
         sendSystemNotification(title, body);
