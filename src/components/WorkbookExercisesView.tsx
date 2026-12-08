@@ -35,7 +35,10 @@ import {WORKBOOK_LESSONS_2_TO_5} from '../data/workbookLessons2to5';
 import {WORKBOOK_LESSONS_6_TO_8} from '../data/workbookLessons6to8';
 import {WORKBOOK_LESSONS_9_TO_11} from '../data/workbookLessons9to11';
 import {WorkbookLesson} from '../data/workbookTypes';
-import {convertRomajiInputToHiragana} from '../utils/romajiToHiragana';
+import {
+  convertRomajiInputToHiragana,
+  finalizeHiraganaInput,
+} from '../utils/romajiToHiragana';
 import {playFeedbackSound, speakText} from '../utils/speech';
 
 type SheetId = '1-1' | '1-2' | '1-3';
@@ -327,6 +330,9 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
 
   const applyIme = (val: string) =>
     romajiImeEnabled ? convertRomajiInputToHiragana(val) : val;
+
+  const finalizeIme = (val: string) =>
+    romajiImeEnabled ? finalizeHiraganaInput(val) : val;
 
   const toggleRomajiIme = () => {
     setRomajiImeEnabled((prev) => {
@@ -633,10 +639,46 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
   };
 
   const handleCheckS1 = () => {
-    setState((prev) => ({...prev, s1Checked: true}));
-    onRecordWorkbookScore?.('1-1', s1Score.correct, s1Score.total);
+    const finalizedP1: Record<string, string> = {};
+    for (const [k, v] of Object.entries(state.s1p1)) {
+      finalizedP1[k] = finalizeIme(v);
+    }
+    const finalizedP2: Record<string, string> = {};
+    for (const [k, v] of Object.entries(state.s1p2)) {
+      finalizedP2[k] = finalizeIme(v);
+    }
+    let correct = 0;
+    let total = 0;
+    for (const item of SHEET_1_1_PART_1) {
+      total++;
+      if (isExerciseAnswerCorrect(finalizedP1[item.id] ?? '', item.acceptedAnswers)) {
+        correct++;
+      }
+    }
+    for (const item of SHEET_1_1_PART_2) {
+      for (const seg of item.segments) {
+        if (seg.kind === 'blank') {
+          total++;
+          if (
+            isExerciseAnswerCorrect(
+              finalizedP2[seg.blank.id] ?? '',
+              seg.blank.acceptedAnswers,
+            )
+          ) {
+            correct++;
+          }
+        }
+      }
+    }
+    setState((prev) => ({
+      ...prev,
+      s1p1: finalizedP1,
+      s1p2: finalizedP2,
+      s1Checked: true,
+    }));
+    onRecordWorkbookScore?.('1-1', correct, total);
     playFeedbackSound(
-      s1Score.correct === s1Score.total ? 'complete' : 'correct',
+      correct === total ? 'complete' : 'correct',
       soundEnabled,
     );
   };
@@ -722,11 +764,26 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
   );
 
   const handleCheckS2 = () => {
-    setState((prev) => ({...prev, s2Checked: true}));
-    const c = (s2KarinaJobOk ? 1 : 0) + (s2KarinaAgeOk ? 1 : 0);
+    const finalJob = finalizeIme(state.s2KarinaJob);
+    const finalAge = finalizeIme(state.s2KarinaAge);
+    const jobOk = isExerciseAnswerCorrect(
+      finalJob,
+      SHEET_1_2_KARINA_ANSWERS.occupation.acceptedAnswers,
+    );
+    const ageOk = isExerciseAnswerCorrect(
+      finalAge,
+      SHEET_1_2_KARINA_ANSWERS.age.acceptedAnswers,
+    );
+    setState((prev) => ({
+      ...prev,
+      s2KarinaJob: finalJob,
+      s2KarinaAge: finalAge,
+      s2Checked: true,
+    }));
+    const c = (jobOk ? 1 : 0) + (ageOk ? 1 : 0);
     onRecordWorkbookScore?.('1-2', c, 2);
     playFeedbackSound(
-      s2KarinaJobOk && s2KarinaAgeOk ? 'complete' : 'correct',
+      jobOk && ageOk ? 'complete' : 'correct',
       soundEnabled,
     );
   };
@@ -1244,6 +1301,15 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                             s1Checked: false,
                           }))
                         }
+                        onBlur={(e) => {
+                          const finalized = finalizeIme(e.target.value);
+                          if (finalized !== e.target.value) {
+                            setState((prev) => ({
+                              ...prev,
+                              s1p1: {...prev.s1p1, [item.id]: finalized},
+                            }));
+                          }
+                        }}
                         placeholder="…"
                         className="min-h-[36px] w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-center font-jp text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
                       />
@@ -1374,6 +1440,18 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                                   s1Checked: false,
                                 }))
                               }
+                              onBlur={(e) => {
+                                const finalized = finalizeIme(e.target.value);
+                                if (finalized !== e.target.value) {
+                                  setState((prev) => ({
+                                    ...prev,
+                                    s1p2: {
+                                      ...prev.s1p2,
+                                      [seg.blank.id]: finalized,
+                                    },
+                                  }));
+                                }
+                              }}
                               placeholder={seg.blank.placeholder}
                               className={`min-h-[40px] max-w-full rounded-lg border px-2.5 py-1 font-jp text-sm font-semibold focus:outline-none sm:text-base ${
                                 seg.blank.widthClass ?? 'w-44'
@@ -1739,6 +1817,12 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                         s2Checked: false,
                       }))
                     }
+                    onBlur={(e) => {
+                      const finalized = finalizeIme(e.target.value);
+                      if (finalized !== e.target.value) {
+                        setState((prev) => ({...prev, s2KarinaJob: finalized}));
+                      }
+                    }}
                     placeholder="statut…"
                     className={`min-h-[40px] w-40 rounded-lg border px-3 py-1 font-jp text-sm font-semibold focus:outline-none sm:text-base ${
                       state.s2Checked
@@ -1771,6 +1855,12 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
                         s2Checked: false,
                       }))
                     }
+                    onBlur={(e) => {
+                      const finalized = finalizeIme(e.target.value);
+                      if (finalized !== e.target.value) {
+                        setState((prev) => ({...prev, s2KarinaAge: finalized}));
+                      }
+                    }}
                     placeholder="âge…"
                     className={`min-h-[40px] w-28 rounded-lg border px-3 py-1 font-jp text-sm font-semibold focus:outline-none sm:text-base ${
                       state.s2Checked

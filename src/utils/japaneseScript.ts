@@ -182,19 +182,23 @@ export function convertRomajiInputToKana(
       continue;
     }
 
-    // Explicit 'nn' or "n'" -> ん / ン
-    if (rest.startsWith('nn') || rest.startsWith("n'")) {
+    // Explicit 'nn', "n'", or 'n ' / 'n　' (space disambiguates standalone n from na/ni/nu/ne/no/ny) -> ん / ン
+    if (
+      rest.startsWith('nn') ||
+      rest.startsWith("n'") ||
+      rest.startsWith('n ') ||
+      rest.startsWith('n\u3000')
+    ) {
       result += toTarget('ん');
       i += 2;
       continue;
     }
 
-    // Single 'n' followed by a consonant (not y, not vowel) -> ん / ン
+    // Single 'n' followed by any character that cannot form na/ni/nu/ne/no/nya/nyu/nyo -> ん / ン
     if (
       rest[0] === 'n' &&
       rest.length >= 2 &&
-      !/[aiueony']/.test(rest[1]) &&
-      /[a-z]/.test(rest[1])
+      !/[aiueony']/.test(rest[1])
     ) {
       result += toTarget('ん');
       i += 1;
@@ -233,14 +237,14 @@ export function convertRomajiInputToKana(
 }
 
 /**
- * Finalizes trailing 'n' into 'ん'/'ン' when submitting an answer.
+ * Finalizes trailing 'n' into 'ん'/'ン' when submitting or leaving an input.
  */
 export function finalizeKanaInput(
   input: string,
   targetScript: 'hiragana' | 'katakana',
 ): string {
   const converted = convertRomajiInputToKana(input, targetScript);
-  if (converted.endsWith('n')) {
+  if (converted.endsWith('n') || converted.endsWith('N')) {
     return (
       converted.slice(0, -1) + (targetScript === 'katakana' ? 'ン' : 'ん')
     );

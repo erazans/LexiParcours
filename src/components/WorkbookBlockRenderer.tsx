@@ -26,7 +26,10 @@ import {
   WorkbookBlock,
   WorkbookSheet,
 } from '../data/workbookTypes';
-import {convertRomajiInputToHiragana} from '../utils/romajiToHiragana';
+import {
+  convertRomajiInputToHiragana,
+  finalizeHiraganaInput,
+} from '../utils/romajiToHiragana';
 import {explainGrammarRuleForCorrection} from '../utils/grammarTooltips';
 import {playFeedbackSound, speakText} from '../utils/speech';
 
@@ -499,10 +502,20 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
     sheet.blocks.length === 1 && sheet.blocks[0].type === 'grammar-check';
 
   const handleCheck = () => {
-    onUpdateState((prev) => ({...prev, checked: true}));
-    onRecordScore?.(sheet.id, score.correct, score.total);
-    if (score.total > 0) {
-      const ratio = score.correct / score.total;
+    const finalizedText: Record<string, string> = {};
+    for (const [k, v] of Object.entries(sheetState.text)) {
+      finalizedText[k] = romajiImeEnabled ? finalizeHiraganaInput(v) : v;
+    }
+    const nextState = {
+      ...sheetState,
+      text: finalizedText,
+      checked: true,
+    };
+    const finalScore = computeSheetScore(sheet, nextState);
+    onUpdateState(() => nextState);
+    onRecordScore?.(sheet.id, finalScore.correct, finalScore.total);
+    if (finalScore.total > 0) {
+      const ratio = finalScore.correct / finalScore.total;
       playFeedbackSound(
         ratio >= 0.8 ? 'complete' : ratio >= 0.5 ? 'correct' : 'wrong',
         soundEnabled,
@@ -532,6 +545,17 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
       text: {...prev.text, [id]: transformed},
       checked: false,
     }));
+  };
+
+  const finalizeTextValue = (id: string, value: string) => {
+    if (!romajiImeEnabled) return;
+    const finalized = finalizeHiraganaInput(value);
+    if (finalized !== value) {
+      onUpdateState((prev) => ({
+        ...prev,
+        text: {...prev.text, [id]: finalized},
+      }));
+    }
   };
 
   const setBracketValue = (id: string, idx: 0 | 1) => {
@@ -906,6 +930,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                     value={val}
                     onFocus={() => setFocusedInputId(item.id)}
                     onChange={(e) => setTextValue(item.id, e.target.value)}
+                    onBlur={(e) => finalizeTextValue(item.id, e.target.value)}
                     placeholder="…"
                     className="min-h-[36px] w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-center font-jp text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
                   />
@@ -1638,6 +1663,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
                           value={val}
                           aria-label={`${row.rowHeader} colonne ${cIdx + 1}`}
                           onChange={(e) => setTextValue(cell.id, e.target.value)}
+                          onBlur={(e) => finalizeTextValue(cell.id, e.target.value)}
                           placeholder="…"
                           className={`min-h-[38px] w-full min-w-[90px] rounded-lg border px-2 py-1 text-center font-jp text-sm font-semibold focus:outline-none ${
                             sheetState.checked
@@ -1710,6 +1736,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
           value={val}
           onFocus={() => setFocusedInputId(seg.id)}
           onChange={(e) => setTextValue(seg.id, e.target.value)}
+          onBlur={(e) => finalizeTextValue(seg.id, e.target.value)}
           placeholder={seg.placeholder ?? '…'}
           className={`min-h-[38px] max-w-full rounded-lg border border-slate-300 px-2.5 py-1 font-jp text-sm font-semibold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none sm:text-base dark:border-slate-600 dark:text-slate-100 dark:focus:bg-slate-900 ${
             seg.shaded
@@ -1729,6 +1756,7 @@ export const WorkbookSheetRenderer: React.FC<WorkbookSheetRendererProps> = ({
         value={val}
         onFocus={() => setFocusedInputId(seg.id)}
         onChange={(e) => setTextValue(seg.id, e.target.value)}
+        onBlur={(e) => finalizeTextValue(seg.id, e.target.value)}
         placeholder={seg.placeholder ?? '…'}
         className={`min-h-[38px] max-w-full rounded-lg border px-2.5 py-1 font-jp text-sm font-semibold focus:outline-none sm:text-base ${
           seg.widthClass ?? 'w-44'

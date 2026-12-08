@@ -351,6 +351,13 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     }
   };
 
+  const handleTypingBlur = () => {
+    if (isJapanese && autoRomajiToKana && (typedAnswer.endsWith('n') || typedAnswer.endsWith('N'))) {
+      const targetScript = current?.targetScript ?? keyboardTab;
+      setTypedAnswer(finalizeKanaInput(typedAnswer, targetScript));
+    }
+  };
+
   const handleCheck = useCallback(() => {
     if (!current || feedback) return;
 
@@ -1052,6 +1059,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     disabled={Boolean(feedback)}
                     value={typedAnswer}
                     onChange={(e) => handleTypingChange(e.target.value)}
+                    onBlur={handleTypingBlur}
                     placeholder={
                       isJapanese && autoRomajiToKana
                         ? `Tapez en rōmaji (converti automatiquement en ${targetScriptLabel.toLowerCase()}) ou utilisez le clavier…`
@@ -1404,6 +1412,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     disabled={Boolean(feedback)}
                     value={typedAnswer}
                     onChange={(e) => handleTypingChange(e.target.value)}
+                    onBlur={handleTypingBlur}
                     placeholder="Tapez en rōmaji (converti en kana) ou en japonais…"
                     className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 font-jp text-base font-medium text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:focus:ring-sky-900/40"
                   />

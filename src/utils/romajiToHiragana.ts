@@ -125,15 +125,15 @@ export function convertRomajiInputToHiragana(input: string): string {
       }
     }
 
-    // 4. Check 'n' followed by consonant (not y, not vowel, not another n unless 'nn')
+    // 4. Check 'n' followed by 'n', "'", space (disambiguates standalone n from na/ni/nu/ne/no/ny), or any non-vowel/non-y char
     if (lower === 'n' && rem.length >= 2) {
       const next = rem[1];
-      if (next === 'n' || next === "'") {
+      if (next === 'n' || next === "'" || next === ' ' || next === '\u3000') {
         result += 'ん';
         i += 2;
         continue;
       }
-      if (/[a-z]/.test(next) && !VOWEL_SET.has(next) && next !== 'y') {
+      if (!VOWEL_SET.has(next) && next !== 'y') {
         result += 'ん';
         i += 1;
         continue;
@@ -163,4 +163,15 @@ export function convertRomajiInputToHiragana(input: string): string {
   }
 
   return result;
+}
+
+/**
+ * Finalizes trailing standalone 'n' into 'ん' when leaving or validating an input.
+ */
+export function finalizeHiraganaInput(input: string): string {
+  const converted = convertRomajiInputToHiragana(input);
+  if (converted.endsWith('n') || converted.endsWith('N')) {
+    return converted.slice(0, -1) + 'ん';
+  }
+  return converted;
 }
