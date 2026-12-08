@@ -715,6 +715,7 @@ import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -723,6 +724,11 @@ import android.webkit.WebView;
 
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -917,16 +923,30 @@ public class MainActivity extends BridgeActivity {
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Keep DecorView full-screen on Android 11+ so applySafeAreaInsets() is the sole
+            // handler of status bar, cutout, navigation bar, and IME keyboard insets (no double resize).
+            WindowCompat.setDecorFitsSystemWindows(window, false);
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             window.setStatusBarColor(Color.BLACK);
             window.setNavigationBarColor(Color.BLACK);
         }
 
         View decor = window.getDecorView();
-        if (decor != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            int flags = decor.getSystemUiVisibility();
-            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            decor.setSystemUiVisibility(flags);
+        if (decor != null) {
+            WindowInsetsControllerCompat insetsController =
+                    WindowCompat.getInsetsController(window, decor);
+            if (insetsController != null) {
+                insetsController.setAppearanceLightStatusBars(false);
+                insetsController.setAppearanceLightNavigationBars(false);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                int flags = decor.getSystemUiVisibility();
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                decor.setSystemUiVisibility(flags);
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -942,23 +962,44 @@ public class MainActivity extends BridgeActivity {
         if (content == null) return;
 
         content.setBackgroundColor(Color.BLACK);
-        content.setOnApplyWindowInsetsListener((v, insets) -> {
-            int left = insets.getSystemWindowInsetLeft();
-            int top = insets.getSystemWindowInsetTop();
-            int right = insets.getSystemWindowInsetRight();
-            int bottom = insets.getSystemWindowInsetBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
+            Insets sys = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
-                left = Math.max(left, insets.getDisplayCutout().getSafeInsetLeft());
-                top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
-                right = Math.max(right, insets.getDisplayCutout().getSafeInsetRight());
-                bottom = Math.max(bottom, insets.getDisplayCutout().getSafeInsetBottom());
+            int left = sys.left;
+            int top = sys.top;
+            int right = sys.right;
+            int bottom = sys.bottom;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (ime.bottom > 0) {
+                    int desiredImeBottom = ime.bottom;
+                    // Guard against OEM ROMs (e.g. HyperOS/MIUI) that still shrink DecorView on adjustResize:
+                    // subtract any height already trimmed from the root window so IME is never applied twice.
+                    int fullWindowHeight = getWindowManager()
+                            .getCurrentWindowMetrics()
+                            .getBounds()
+                            .height();
+                    View rootView = v.getRootView();
+                    int rootHeight = rootView != null ? rootView.getHeight() : fullWindowHeight;
+                    if (rootHeight > 0 && fullWindowHeight > rootHeight) {
+                        int alreadyShrunk = fullWindowHeight - rootHeight;
+                        desiredImeBottom = Math.max(0, ime.bottom - alreadyShrunk);
+                    }
+                    bottom = desiredImeBottom > 0
+                            ? Math.max(sys.bottom, desiredImeBottom)
+                            : 0;
+                }
             }
 
             v.setPadding(left, top, right, bottom);
-            return insets.consumeSystemWindowInsets();
+            // Consume all insets (including IME) so Capacitor's CoordinatorLayout / WebView
+            // cannot stack a second keyboard margin/padding and create a black gap above the keyboard.
+            return WindowInsetsCompat.CONSUMED;
         });
-        content.requestApplyInsets();
+        ViewCompat.requestApplyInsets(content);
     }
 
     @SuppressLint("AddJavascriptInterface")
@@ -970,6 +1011,37 @@ public class MainActivity extends BridgeActivity {
         mainWebView.addJavascriptInterface(new AndroidUpdaterBridge(), "LexiAndroidUpdater");
         mainWebView.addJavascriptInterface(new AndroidTtsBridge(), "LexiAndroidTts");
         mainWebView.addJavascriptInterface(new AndroidNotificationsBridge(), "LexiAndroidNotifications");
+
+        // Neutralize any duplicate WindowInsets padding/margin installed by Capacitor 8 SystemBars
+        // on the WebView or its parent CoordinatorLayout when the soft keyboard opens.
+        mainWebView.post(() -> {
+            View parent = (mainWebView.getParent() instanceof View)
+                    ? (View) mainWebView.getParent()
+                    : null;
+            if (parent != null && parent.getId() != android.R.id.content) {
+                parent.setPadding(0, 0, 0, 0);
+                ViewCompat.setOnApplyWindowInsetsListener(parent, (pv, ins) -> {
+                    pv.setPadding(0, 0, 0, 0);
+                    return WindowInsetsCompat.CONSUMED;
+                });
+            }
+            mainWebView.setPadding(0, 0, 0, 0);
+            if (mainWebView.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp =
+                        (ViewGroup.MarginLayoutParams) mainWebView.getLayoutParams();
+                if (mlp.leftMargin != 0
+                        || mlp.topMargin != 0
+                        || mlp.rightMargin != 0
+                        || mlp.bottomMargin != 0) {
+                    mlp.setMargins(0, 0, 0, 0);
+                    mainWebView.setLayoutParams(mlp);
+                }
+            }
+            View content = findViewById(android.R.id.content);
+            if (content != null) {
+                ViewCompat.requestApplyInsets(content);
+            }
+        });
 
         mainWebView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
             @Override

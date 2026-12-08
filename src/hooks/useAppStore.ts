@@ -1242,7 +1242,7 @@ export function useAppStore() {
   const exportFullBackupJson = useCallback(() => {
     const payload = {
       app: 'LexiParcours',
-      version: '1.2.1',
+      version: '1.2.2',
       exportedAt: Date.now(),
       lists,
       listGroups,

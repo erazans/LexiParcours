@@ -66,6 +66,49 @@ public class MainActivity extends Activity {
         rootLayout.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    try {
+                        Class<?> typeClass = Class.forName("android.view.WindowInsets$Type");
+                        int sysBarsType = (Integer) typeClass.getMethod("systemBars").invoke(null);
+                        int cutoutType = (Integer) typeClass.getMethod("displayCutout").invoke(null);
+                        int imeType = (Integer) typeClass.getMethod("ime").invoke(null);
+
+                        Method getInsetsMethod = WindowInsets.class.getMethod("getInsets", int.class);
+                        Object sysInsets = getInsetsMethod.invoke(insets, sysBarsType | cutoutType);
+                        Object imeInsets = getInsetsMethod.invoke(insets, imeType);
+
+                        Class<?> insetsClass = sysInsets.getClass();
+                        int left = insetsClass.getField("left").getInt(sysInsets);
+                        int top = insetsClass.getField("top").getInt(sysInsets);
+                        int right = insetsClass.getField("right").getInt(sysInsets);
+                        int sysBottom = insetsClass.getField("bottom").getInt(sysInsets);
+                        int imeBottom = insetsClass.getField("bottom").getInt(imeInsets);
+
+                        int bottom = sysBottom;
+                        if (imeBottom > 0) {
+                            int desiredImeBottom = imeBottom;
+                            try {
+                                Object metrics = getWindowManager().getClass()
+                                        .getMethod("getCurrentWindowMetrics")
+                                        .invoke(getWindowManager());
+                                Object bounds = metrics.getClass().getMethod("getBounds").invoke(metrics);
+                                int fullHeight = (Integer) bounds.getClass().getMethod("height").invoke(bounds);
+                                View rootView = v.getRootView();
+                                int rootHeight = rootView != null ? rootView.getHeight() : fullHeight;
+                                if (rootHeight > 0 && fullHeight > rootHeight) {
+                                    desiredImeBottom = Math.max(0, imeBottom - (fullHeight - rootHeight));
+                                }
+                            } catch (Exception ignored) {
+                            }
+                            bottom = desiredImeBottom > 0 ? Math.max(sysBottom, desiredImeBottom) : 0;
+                        }
+
+                        v.setPadding(left, top, right, bottom);
+                        return (WindowInsets) WindowInsets.class.getField("CONSUMED").get(null);
+                    } catch (Exception ignored) {
+                    }
+                }
+
                 int left = insets.getSystemWindowInsetLeft();
                 int top = insets.getSystemWindowInsetTop();
                 int right = insets.getSystemWindowInsetRight();

@@ -2,7 +2,7 @@
 Unicode True
 
 !define APP_NAME "LexiParcours"
-!define APP_VERSION "1.2.1"
+!define APP_VERSION "1.2.2"
 !define APP_PUBLISHER "LexiParcours"
 !define APP_EXE "LexiParcours.exe"
 !define APP_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -70,7 +70,7 @@ ShowUninstDetails show
 !insertmacro MUI_LANGUAGE "French"
 
 ; Métadonnées Windows de l'installateur
-VIProductVersion "1.2.1.0"
+VIProductVersion "1.2.2.0"
 VIAddVersionKey /LANG=${LANG_FRENCH} "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_FRENCH} "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileDescription" "Assistant d'installation de ${APP_NAME}"

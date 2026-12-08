@@ -8,9 +8,15 @@ export interface CapacitorConfigShape {
     cleartext: boolean;
     allowNavigation: string[];
   };
+  plugins?: {
+    SystemBars?: {
+      insetsHandling?: 'css' | 'disable';
+    };
+  };
   android: {
     allowMixedContent: boolean;
     backgroundColor: string;
+    adjustMarginsForEdgeToEdge?: 'auto' | 'force' | 'disable';
     overrideUserAgent: string;
   };
 }
@@ -33,9 +39,17 @@ const config: CapacitorConfigShape = {
       '*.gstatic.com',
     ],
   },
+  plugins: {
+    SystemBars: {
+      // MainActivity handles WindowInsets (systemBars + cutout + IME) as the single source of truth
+      // to prevent Capacitor 8 double-padding / black gap above the Android soft keyboard.
+      insetsHandling: 'disable',
+    },
+  },
   android: {
     allowMixedContent: false,
     backgroundColor: '#000000',
+    adjustMarginsForEdgeToEdge: 'disable',
     // Clean Chrome Mobile UA without "; wv" or "Version/4.0" so Google OAuth allows sign-in
     overrideUserAgent:
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.6613.127 Mobile Safari/537.36',
