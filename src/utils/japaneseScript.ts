@@ -250,6 +250,282 @@ export function finalizeKanaInput(
 
 // Comprehensive vocabulary kanji -> kana dictionary for progressive replacement & sentence furigana
 export const TOKEN_KANA_DICTIONARY: Record<string, string> = {
+  私: 'わたし',
+  私たち: 'わたしたち',
+  私達: 'わたしたち',
+  貴方: 'あなた',
+  あの人: 'あのひと',
+  あの方: 'あのかた',
+  皆さん: 'みなさん',
+  教師: 'きょうし',
+  会社員: 'かいしゃいん',
+  社員: 'しゃいん',
+  銀行員: 'ぎんこういん',
+  医者: 'いしゃ',
+  研究者: 'けんきゅうしゃ',
+  病院: 'びょういん',
+  電気: 'でんき',
+  誰: 'だれ',
+  何歳: 'なんさい',
+  中国: 'ちゅうごく',
+  韓国: 'かんこく',
+  英語: 'えいご',
+  辞書: 'じしょ',
+  雑誌: 'ざっし',
+  新聞: 'しんぶん',
+  手帳: 'てちょう',
+  名刺: 'めいし',
+  鉛筆: 'えんぴつ',
+  鍵: 'かぎ',
+  時計: 'とけい',
+  傘: 'かさ',
+  鞄: 'かばん',
+  自動車: 'じどうしゃ',
+  机: 'つくえ',
+  椅子: 'いす',
+  教室: 'きょうしつ',
+  食堂: 'しょくどう',
+  事務所: 'じむしょ',
+  会議室: 'かいぎしつ',
+  受付: 'うけつけ',
+  お手洗い: 'おてあらい',
+  階段: 'かいだん',
+  お国: 'おくに',
+  国: 'くに',
+  靴: 'くつ',
+  煙草: 'たばこ',
+  売り場: 'うりば',
+  売場: 'うりば',
+  地下: 'ちか',
+  何階: 'なんがい',
+  銀行: 'ぎんこう',
+  郵便局: 'ゆうびんきょく',
+  図書館: 'としょかん',
+  美術館: 'びじゅつかん',
+  何時: 'なんじ',
+  何分: 'なんぷん',
+  午前: 'ごぜん',
+  午後: 'ごご',
+  晩: 'ばん',
+  一昨日: 'おととい',
+  昨日: 'きのう',
+  明後日: 'あさって',
+  今朝: 'けさ',
+  今晩: 'こんばん',
+  毎朝: 'まいあさ',
+  毎晩: 'まいばん',
+  休み: 'やすみ',
+  昼休み: 'ひるやすみ',
+  何曜日: 'なんようび',
+  起きます: 'おきます',
+  寝ます: 'ねます',
+  終わります: 'おわります',
+  働きます: 'はたらきます',
+  勉強します: 'べんきょうします',
+  休みます: 'やすみます',
+  船: 'ふね',
+  地下鉄: 'ちかてつ',
+  歩いて: 'あるいて',
+  彼: 'かれ',
+  彼女: 'かのじょ',
+  一人で: 'ひとりで',
+  何月: 'なんがつ',
+  一日: 'ついたち',
+  二日: 'ふつか',
+  三日: 'みっか',
+  四日: 'よっか',
+  五日: 'いつか',
+  六日: 'むいか',
+  七日: 'なのか',
+  八日: 'ようか',
+  九日: 'ここのか',
+  十日: 'とおか',
+  十四日: 'じゅうよっか',
+  二十日: 'はつか',
+  二十四日: 'にじゅうよっか',
+  何日: 'なんにち',
+  誕生日: 'たんじょうび',
+  先週: 'せんしゅう',
+  今週: 'こんしゅう',
+  来週: 'らいしゅう',
+  先月: 'せんげつ',
+  今月: 'こんげつ',
+  来月: 'らいげつ',
+  去年: 'きょねん',
+  今年: 'ことし',
+  来年: 'らいねん',
+  帰ります: 'かえります',
+  吸います: 'すいます',
+  見ます: 'みます',
+  撮ります: 'とります',
+  ご飯: 'ごはん',
+  御飯: 'ごはん',
+  朝ご飯: 'あさごはん',
+  朝御飯: 'あさごはん',
+  昼ご飯: 'ひるごはん',
+  昼御飯: 'ひるごはん',
+  晩ご飯: 'ばんごはん',
+  晩御飯: 'ばんごはん',
+  卵: 'たまご',
+  玉子: 'たまご',
+  肉: 'にく',
+  魚: 'さかな',
+  野菜: 'やさい',
+  果物: 'くだもの',
+  紅茶: 'こうちゃ',
+  牛乳: 'ぎゅうにゅう',
+  お酒: 'おさけ',
+  映画: 'えいが',
+  手紙: 'てがみ',
+  写真: 'しゃしん',
+  店: 'みせ',
+  庭: 'にわ',
+  宿題: 'しゅくだい',
+  野球: 'やきゅう',
+  一緒に: 'いっしょに',
+  時々: 'ときどき',
+  分かりました: 'わかりました',
+  分かります: 'わかります',
+  切ります: 'きります',
+  送ります: 'おくります',
+  貸します: 'かします',
+  借ります: 'かります',
+  教えます: 'おしえます',
+  習います: 'ならいます',
+  掛けます: 'かけます',
+  箸: 'はし',
+  鋏: 'はさみ',
+  消しゴム: 'けしごむ',
+  紙: 'かみ',
+  荷物: 'にもつ',
+  父: 'ちち',
+  母: 'はは',
+  お父さん: 'おとうさん',
+  お母さん: 'おかあさん',
+  綺麗: 'きれい',
+  賑やか: 'にぎやか',
+  有名: 'ゆうめい',
+  親切: 'しんせつ',
+  元気: 'げんき',
+  暇: 'ひま',
+  便利: 'べんり',
+  素敵: 'すてき',
+  良い: 'いい',
+  悪い: 'わるい',
+  暑い: 'あつい',
+  熱い: 'あつい',
+  寒い: 'さむい',
+  冷たい: 'つめたい',
+  難しい: 'むずかしい',
+  易しい: 'やさしい',
+  優しい: 'やさしい',
+  低い: 'ひくい',
+  面白い: 'おもしろい',
+  美味しい: 'おいしい',
+  忙しい: 'いそがしい',
+  楽しい: 'たのしい',
+  桜: 'さくら',
+  町: 'まち',
+  街: 'まち',
+  食べ物: 'たべもの',
+  所: 'ところ',
+  寮: 'りょう',
+  生活: 'せいかつ',
+  お仕事: 'おしごと',
+  好き: 'すき',
+  嫌い: 'きらい',
+  上手: 'じょうず',
+  下手: 'へた',
+  料理: 'りょうり',
+  飲み物: 'のみもの',
+  音楽: 'おんがく',
+  歌: 'うた',
+  歌舞伎: 'かぶき',
+  絵: 'え',
+  字: 'じ',
+  細かいお金: 'こまかいおかね',
+  用事: 'ようじ',
+  約束: 'やくそく',
+  ご主人: 'ごしゅじん',
+  夫: 'おっと',
+  主人: 'しゅじん',
+  奥さん: 'おくさん',
+  妻: 'つま',
+  家内: 'かない',
+  子ども: 'こども',
+  大体: 'だいたい',
+  沢山: 'たくさん',
+  少し: 'すこし',
+  全然: 'ぜんぜん',
+  早く: 'はやく',
+  速く: 'はやく',
+  色々: 'いろいろ',
+  男の人: 'おとこのひと',
+  男の子: 'おとこのこ',
+  女の人: 'おんなのひと',
+  女の子: 'おんなのこ',
+  犬: 'いぬ',
+  猫: 'ねこ',
+  物: 'もの',
+  電池: 'でんち',
+  箱: 'はこ',
+  冷蔵庫: 'れいぞうこ',
+  棚: 'たな',
+  窓: 'まど',
+  公園: 'こうえん',
+  喫茶店: 'きっさてん',
+  本屋: 'ほんや',
+  乗り場: 'のりば',
+  乗場: 'のりば',
+  県: 'けん',
+  上: 'うえ',
+  下: 'した',
+  前: 'まえ',
+  後ろ: 'うしろ',
+  中: 'なか',
+  外: 'そと',
+  隣: 'となり',
+  近く: 'ちかく',
+  間: 'あいだ',
+  一番: 'いちばん',
+  段目: 'だんめ',
+  掛かります: 'かかります',
+  一つ: 'ひとつ',
+  二つ: 'ふたつ',
+  三つ: 'みっつ',
+  四つ: 'よっつ',
+  五つ: 'いつつ',
+  六つ: 'むっつ',
+  七つ: 'ななつ',
+  八つ: 'やっつ',
+  九つ: 'ここのつ',
+  幾つ: 'いくつ',
+  林檎: 'りんご',
+  蜜柑: 'みかん',
+  切手: 'きって',
+  葉書: 'はがき',
+  封筒: 'ふうとう',
+  速達: 'そくたつ',
+  書留: 'かきとめ',
+  船便: 'ふなびん',
+  両親: 'りょうしん',
+  兄弟: 'きょうだい',
+  兄: 'あに',
+  お兄さん: 'おにいさん',
+  姉: 'あね',
+  お姉さん: 'おねえさん',
+  弟: 'おとうと',
+  弟さん: 'おとうとさん',
+  妹: 'いもうと',
+  妹さん: 'いもうとさん',
+  外国: 'がいこく',
+  週間: 'しゅうかん',
+  ヶ月: 'かげつ',
+  か月: 'かげつ',
+  箇月: 'かげつ',
+  カ月: 'かげつ',
+  全部で: 'ぜんぶで',
+  皆: 'みんな',
   先生: 'せんせい',
   水: 'みず',
   本: 'ほん',
@@ -531,6 +807,325 @@ export function japaneseToPronounceableRomaji(text: string): string {
     .replace(/！/g, '! ')
     .replace(/？/g, '? ')
     .trim();
+}
+
+// Homophones, alternate Kanji, Arabic numerals & loanword abbreviations often emitted by ja-JP Speech-to-Text
+const SPEECH_EXTRA_MAPPINGS: Record<string, string> = {
+  // Arabic numeral dates & counters
+  '24日': 'にじゅうよっか',
+  '20日': 'はつか',
+  '14日': 'じゅうよっか',
+  '10日': 'とおか',
+  '9日': 'ここのか',
+  '8日': 'ようか',
+  '7日': 'なのか',
+  '6日': 'むいか',
+  '5日': 'いつか',
+  '4日': 'よっか',
+  '3日': 'みっか',
+  '2日': 'ふつか',
+  '1日': 'ついたち',
+  '1人で': 'ひとりで',
+  '1人': 'ひとり',
+  '2人': 'ふたり',
+  '1つ': 'ひとつ',
+  '2つ': 'ふたつ',
+  '3つ': 'みっつ',
+  '4つ': 'よっつ',
+  '5つ': 'いつつ',
+  '6つ': 'むっつ',
+  '7つ': 'ななつ',
+  '8つ': 'やっつ',
+  '9つ': 'ここのつ',
+  '1番': 'いちばん',
+  '10000': 'まん',
+  '1万': 'まん',
+  '1000': 'せん',
+  '100': 'ひゃく',
+  // Homophones & alternate Kanji STT frequently chooses
+  橋: 'はし',
+  端: 'はし',
+  飴: 'あめ',
+  髪: 'かみ',
+  神: 'かみ',
+  鼻: 'はな',
+  厚い: 'あつい',
+  聴きます: 'ききます',
+  効きます: 'ききます',
+  取ります: 'とります',
+  観ます: 'みます',
+  描きます: 'かきます',
+  合います: 'あいます',
+  解ります: 'わかります',
+  判ります: 'わかります',
+  解りました: 'わかりました',
+  判りました: 'わかりました',
+  返ります: 'かえります',
+  変ります: 'かえります',
+  着ります: 'きります',
+  贈ります: 'おくります',
+  上げます: 'あげます',
+  挙げます: 'あげます',
+  貰います: 'もらいます',
+  居ます: 'います',
+  有ります: 'あります',
+  在ります: 'あります',
+  良いですね: 'いいですね',
+  良く: 'よく',
+  何時も: 'いつも',
+  此処: 'ここ',
+  其処: 'そこ',
+  何処: 'どこ',
+  如何: 'どう',
+  余り: 'あまり',
+  処: 'ところ',
+  珈琲: 'こーひー',
+  米国: 'あめりか',
+  英国: 'いぎりす',
+  唄: 'うた',
+  柄: 'え',
+  次: 'じ',
+  気: 'き',
+  者: 'もの',
+  内: 'うち',
+  歳: 'さい',
+  才: 'さい',
+  階: 'かい',
+  回: 'かい',
+  円: 'えん',
+  百: 'ひゃく',
+  千: 'せん',
+  万: 'まん',
+  半: 'はん',
+  台: 'だい',
+  大: 'だい',
+  代: 'だい',
+  枚: 'まい',
+  屋: 'や',
+  券: 'けん',
+  剣: 'けん',
+  位: 'ぐらい',
+  丈: 'だけ',
+  御主人: 'ごしゅじん',
+  端書: 'はがき',
+};
+
+// Multi-reading Kanji / digits where STT may output a Kanji that maps to more than one valid reading
+const SPEECH_MULTI_READINGS: Record<string, string[]> = {
+  人: ['ひと', 'じん', 'にん'],
+  家: ['いえ', 'うち'],
+  何: ['なに', 'なん'],
+  何時: ['なんじ', 'いつ'],
+  十: ['とお', 'じゅう'],
+  '10': ['とお', 'じゅう'],
+  三: ['さん', 'みっつ'],
+  '3': ['さん'],
+  四: ['よん', 'し'],
+  '4': ['よん', 'し'],
+  七: ['なな', 'しち'],
+  '7': ['なな', 'しち'],
+  九: ['きゅう', 'く'],
+  '9': ['きゅう', 'く'],
+  一: ['いち', 'ひとつ'],
+  '1': ['いち', 'ひとつ'],
+  二: ['に', 'ふたつ'],
+  '2': ['に', 'ふたつ'],
+  五: ['ご', 'いつつ'],
+  '5': ['ご'],
+  六: ['ろく', 'むっつ'],
+  '6': ['ろく'],
+  八: ['はち', 'やっつ'],
+  '8': ['はち'],
+  良い: ['いい', 'よい'],
+  皆: ['みんな', 'みな'],
+  明日: ['あした', 'あす'],
+  日: ['にち', 'ひ'],
+  月: ['がつ', 'つき'],
+  時: ['じ', 'とき'],
+  分: ['ふん', 'ぷん', 'ぶん'],
+  階: ['かい', 'がい'],
+  年: ['ねん', 'とし'],
+  後: ['うしろ', 'あと'],
+  位: ['ぐらい', 'くらい'],
+  私: ['わたし', 'わたくし'],
+  お国: ['おくに', 'くに'],
+  お酒: ['おさけ', 'さけ'],
+  お金: ['おかね', 'かね'],
+  お仕事: ['おしごと', 'しごと'],
+};
+
+// Build multi-reading single-kanji fallback from KANJI_N5_LIST (both kunyomi and onyomi)
+const KANJI_N5_ALL_READINGS: Record<string, string[]> = (() => {
+  const map: Record<string, string[]> = {};
+  for (const item of KANJI_N5_LIST) {
+    const readings: string[] = [];
+    const addMatches = (raw?: string) => {
+      if (!raw) return;
+      const parts = raw.split(/[・、,\s/()（）]+/).filter(Boolean);
+      for (const p of parts) {
+        const clean = katakanaToHiragana(p).replace(/[^ぁ-んー]/g, '');
+        if (clean && !readings.includes(clean)) {
+          readings.push(clean);
+        }
+      }
+    };
+    addMatches(item.kunyomi);
+    addMatches(item.onyomi);
+    if (readings.length > 0) {
+      map[item.char] = readings;
+    }
+  }
+  return map;
+})();
+
+const SORTED_SPEECH_KEYS = Array.from(
+  new Set([
+    ...Object.keys(SPEECH_EXTRA_MAPPINGS),
+    ...Object.keys(TOKEN_KANA_DICTIONARY),
+  ]),
+).sort((a, b) => b.length - a.length);
+
+function convertTextToSpeechHiragana(raw: string): string {
+  // NFKC converts full-width ASCII (１２３, ＣＤ) -> half-width AND half-width Katakana -> full-width Katakana
+  let src = raw
+    .normalize('NFKC')
+    .replace(/[’'`´.,!?;:¿¡"()[\]{}—–\-〜~。、！？「」『』\s]/g, '');
+
+  // Handle common English/Latin abbreviations returned by ja-JP STT
+  src = src
+    .replace(/cd/gi, 'しーでぃー')
+    .replace(/tv/gi, 'てれび')
+    .replace(/ok/gi, 'おーけー')
+    .replace(/pm/gi, 'ごご')
+    .replace(/am/gi, 'ごぜん')
+    .replace(/¥/g, 'えん');
+
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const rest = src.slice(i);
+    let matched = false;
+    for (const key of SORTED_SPEECH_KEYS) {
+      if (rest.startsWith(key)) {
+        out += SPEECH_EXTRA_MAPPINGS[key] ?? TOKEN_KANA_DICTIONARY[key];
+        i += key.length;
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    const ch = src[i];
+    if (KANJI_REGEX.test(ch) && SINGLE_KANJI_KANA_MAP[ch]) {
+      out += SINGLE_KANJI_KANA_MAP[ch];
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+
+  // Convert all Katakana to Hiragana and normalize small katakana loanword variations
+  return katakanaToHiragana(out)
+    .replace(/ヴ/g, 'ぶ')
+    .replace(/ゔ/g, 'ぶ')
+    .replace(/でぃ/g, 'じ')
+    .replace(/てぃ/g, 'ち')
+    .replace(/うぃ/g, 'い')
+    .replace(/ふぉ/g, 'ほ')
+    .replace(/ふぁ/g, 'は')
+    .toLowerCase();
+}
+
+function foldJapaneseLongVowels(kana: string): string {
+  // Fold prolonged sound mark 'ー' and consecutive identical/extended vowels so
+  // e.g. こーひー / こおひい / こんぴゅーたー / こんぴゅーた match phonetically.
+  let out = kana.replace(/ー/g, '');
+  // Convert to romaji and collapse doubled vowels & ou->o, oo->o, uu->u, ei->e, etc.
+  const romaji = kanaToRomaji(out)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/ou/g, 'o')
+    .replace(/oo/g, 'o')
+    .replace(/uu/g, 'u')
+    .replace(/aa/g, 'a')
+    .replace(/ii/g, 'i')
+    .replace(/ee/g, 'e')
+    .replace(/dhi/g, 'di')
+    .replace(/zi/g, 'ji')
+    .replace(/ti/g, 'chi')
+    .replace(/tu/g, 'tsu')
+    .replace(/si/g, 'shi')
+    .replace(/hu/g, 'fu')
+    .replace(/wo/g, 'o');
+  return romaji;
+}
+
+/**
+ * Generates normalized phonetic variants (Hiragana + Romaji + multi-reading Kanji expansions)
+ * so spoken Japanese transcribed by Android/Chrome STT in Kanji, Katakana, Hiragana, or digits
+ * validates accurately against Hiragana/Katakana/Kanji target answers.
+ */
+export function getJapanesePhoneticVariants(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+
+  const nfkcCompact = trimmed
+    .normalize('NFKC')
+    .replace(/[’'`´.,!?;:¿¡"()[\]{}—–\-〜~。、！？「」『』\s]/g, '');
+
+  const variants = new Set<string>();
+
+  const addKanaAndFolded = (kanaStr: string) => {
+    const cleanKana = katakanaToHiragana(kanaStr).toLowerCase().trim();
+    if (!cleanKana) return;
+    variants.add(cleanKana);
+    const noChoon = cleanKana.replace(/ー/g, '');
+    if (noChoon) variants.add(noChoon);
+    const folded = foldJapaneseLongVowels(cleanKana);
+    if (folded) variants.add(folded);
+  };
+
+  // 1. Primary dictionary conversion (handles Kanji compounds, Katakana->Hiragana, digits, CD, etc.)
+  const primaryKana = convertTextToSpeechHiragana(trimmed);
+  addKanaAndFolded(primaryKana);
+
+  // 2. Direct multi-reading expansion if the compact string is a multi-reading Kanji/digit
+  if (SPEECH_MULTI_READINGS[nfkcCompact]) {
+    for (const r of SPEECH_MULTI_READINGS[nfkcCompact]) {
+      addKanaAndFolded(r);
+    }
+  }
+
+  // 3. Single-kanji N5 all-readings expansion (both kun'yomi & on'yomi)
+  if (nfkcCompact.length === 1 && KANJI_N5_ALL_READINGS[nfkcCompact]) {
+    for (const r of KANJI_N5_ALL_READINGS[nfkcCompact]) {
+      addKanaAndFolded(r);
+    }
+  }
+
+  // 4. If the input itself is Romaji/Latin (e.g. from acceptedAnswers romaji), fold it too
+  if (/^[a-zA-Zāīūēō\s'()-/]+$/.test(trimmed)) {
+    const latin = trimmed
+      .toLowerCase()
+      .replace(/ō/g, 'o')
+      .replace(/ū/g, 'u')
+      .replace(/ā/g, 'a')
+      .replace(/ī/g, 'i')
+      .replace(/ē/g, 'e')
+      .replace(/[^a-z0-9]/g, '')
+      .replace(/ou/g, 'o')
+      .replace(/oo/g, 'o')
+      .replace(/uu/g, 'u')
+      .replace(/aa/g, 'a')
+      .replace(/ii/g, 'i')
+      .replace(/ee/g, 'e')
+      .replace(/dhi/g, 'di')
+      .replace(/wo/g, 'o');
+    if (latin) variants.add(latin);
+  }
+
+  return Array.from(variants);
 }
 
 /**

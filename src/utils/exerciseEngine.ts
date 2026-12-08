@@ -11,6 +11,7 @@ import {
 } from '../types/vocab';
 import {
   containsJapaneseScript,
+  getJapanesePhoneticVariants,
   getProgressiveSentence,
   getProgressiveWordTerm,
   isKatakanaText,
@@ -76,13 +77,48 @@ export function similarityScore(a: string, b: string): number {
 }
 
 export function bestSimilarityAgainstAccepted(
-  input: string,
+  input: string | string[],
   acceptedAnswers: string[],
 ): number {
+  const candidates = (Array.isArray(input) ? input : [input])
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (candidates.length === 0 || acceptedAnswers.length === 0) return 0;
+
   let best = 0;
-  for (const ans of acceptedAnswers) {
-    const score = similarityScore(input, ans);
-    if (score > best) best = score;
+
+  // Precompute normalized phonetic variants for all accepted answers once
+  const acceptedVariantSets = acceptedAnswers
+    .filter(Boolean)
+    .map((ans) => ({
+      raw: ans,
+      variants: getJapanesePhoneticVariants(ans),
+    }));
+
+  for (const cand of candidates) {
+    const candVariants = getJapanesePhoneticVariants(cand);
+
+    for (const target of acceptedVariantSets) {
+      const directScore = similarityScore(cand, target.raw);
+      if (directScore > best) best = directScore;
+      if (best >= 1) return 1;
+
+      for (const cv of candVariants) {
+        for (const tv of target.variants) {
+          if (cv === tv) return 1;
+          // Only compute Levenshtein between variants of the same script family
+          // (both Japanese kana or both Latin/digits) to avoid misleading cross-script scores
+          const cvIsJp = containsJapaneseScript(cv);
+          const tvIsJp = containsJapaneseScript(tv);
+          if (cvIsJp !== tvIsJp) continue;
+          const dist = levenshtein(cv, tv);
+          const maxLen = Math.max(cv.length, tv.length);
+          const score = maxLen > 0 ? Math.max(0, 1 - dist / maxLen) : 0;
+          if (score > best) best = score;
+          if (best >= 1) return 1;
+        }
+      }
+    }
   }
   return best;
 }
@@ -366,6 +402,14 @@ function getAcceptedFormsForWord(word: VocabWord): string[] {
       .trim();
     if (strippedParen && strippedParen !== word.romaji) {
       forms.push(strippedParen);
+    }
+    const expandedParen = word.romaji
+      .replace(/[()]/g, '')
+      .replace(/[-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (expandedParen && expandedParen !== word.romaji) {
+      forms.push(expandedParen);
     }
     if (word.romaji.includes('/')) {
       word.romaji

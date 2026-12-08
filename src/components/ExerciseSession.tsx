@@ -137,6 +137,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
   const [spokenSimilarity, setSpokenSimilarity] = useState<number | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
   const recognizerRef = useRef<SpeechRecognitionLike | null>(null);
+  const spokenCandidatesRef = useRef<string[]>([]);
 
   // Audio playback state
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
@@ -192,6 +193,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     setWrongPairFlash(false);
     setSpokenTranscript('');
     setSpokenSimilarity(null);
+    spokenCandidatesRef.current = [];
     setMicError(null);
     setFeedback(null);
     if (nextItem?.targetScript) {
@@ -428,8 +430,12 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 
     if (current.type === 'speaking' || current.type === 'visual-speaking') {
       if (!spokenTranscript.trim()) return;
+      const candidates =
+        spokenCandidatesRef.current.length > 0
+          ? spokenCandidatesRef.current
+          : [spokenTranscript];
       const score = bestSimilarityAgainstAccepted(
-        spokenTranscript,
+        candidates,
         current.acceptedAnswers,
       );
       setSpokenSimilarity(Math.round(score * 100));
@@ -473,22 +479,72 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     recognizerRef.current = rec;
     setSpokenTranscript('');
     setSpokenSimilarity(null);
+    spokenCandidatesRef.current = [];
     setIsListeningMic(true);
 
+    let latestTranscript = '';
+    let latestCandidates: string[] = [];
     let finalTranscript = '';
+    let finalCandidates: string[] = [];
 
     rec.onresult = (event) => {
-      let combined = '';
+      const segmentPrimary: string[] = [];
+      let hasFinal = false;
+      let maxAlts = 1;
+
       for (let i = 0; i < event.results.length; i++) {
-        combined += event.results[i][0].transcript + ' ';
-        if (event.results[i].isFinal) {
-          finalTranscript = combined.trim();
+        const res = event.results[i];
+        const primary = res[0]?.transcript ?? '';
+        segmentPrimary.push(primary);
+        if (res.isFinal) hasFinal = true;
+        if (typeof res.length === 'number' && res.length > maxAlts) {
+          maxAlts = res.length;
         }
       }
-      const clean = combined.trim();
+
+      const clean = segmentPrimary.join(' ').trim();
+      const candidateSet = new Set<string>();
+      if (clean) candidateSet.add(clean);
+
+      // Combine parallel alternatives across segments
+      for (let altIdx = 0; altIdx < maxAlts; altIdx++) {
+        const parts: string[] = [];
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i];
+          const altText = res[altIdx]?.transcript ?? res[0]?.transcript ?? '';
+          if (altText) parts.push(altText);
+        }
+        const joined = parts.join(' ').trim();
+        if (joined) candidateSet.add(joined);
+      }
+
+      // Also substitute each segment's alternatives individually into the full utterance
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const segLen = typeof res.length === 'number' ? res.length : 1;
+        for (let altIdx = 1; altIdx < segLen; altIdx++) {
+          const altText = res[altIdx]?.transcript;
+          if (!altText) continue;
+          const parts = [...segmentPrimary];
+          parts[i] = altText;
+          const joined = parts.join(' ').trim();
+          if (joined) candidateSet.add(joined);
+        }
+      }
+
+      const candidates = Array.from(candidateSet);
+      latestTranscript = clean;
+      latestCandidates = candidates;
+      spokenCandidatesRef.current = candidates;
+
+      if (hasFinal) {
+        finalTranscript = clean;
+        finalCandidates = candidates;
+      }
+
       setSpokenTranscript(clean);
       const score = bestSimilarityAgainstAccepted(
-        clean,
+        candidates,
         current.acceptedAnswers,
       );
       setSpokenSimilarity(Math.round(score * 100));
@@ -509,10 +565,12 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 
     rec.onend = () => {
       setIsListeningMic(false);
-      const textToEval = finalTranscript || spokenTranscript;
-      if (textToEval.trim()) {
+      const textToEval = finalTranscript || latestTranscript;
+      const candidatesToEval =
+        finalCandidates.length > 0 ? finalCandidates : latestCandidates;
+      if (textToEval.trim() && candidatesToEval.length > 0) {
         const score = bestSimilarityAgainstAccepted(
-          textToEval,
+          candidatesToEval,
           current.acceptedAnswers,
         );
         setSpokenSimilarity(Math.round(score * 100));

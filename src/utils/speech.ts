@@ -435,7 +435,8 @@ export interface SpeechRecognitionEventLike {
     length: number;
     [index: number]: {
       isFinal: boolean;
-      0: {transcript: string; confidence: number};
+      length: number;
+      [altIndex: number]: {transcript: string; confidence: number} | undefined;
     };
   };
 }
@@ -463,7 +464,7 @@ export function createSpeechRecognizer(
   const rec = new Ctor();
   rec.lang = lang;
   rec.interimResults = true;
-  rec.maxAlternatives = 3;
+  rec.maxAlternatives = 5;
   rec.continuous = false;
   return rec;
 }
