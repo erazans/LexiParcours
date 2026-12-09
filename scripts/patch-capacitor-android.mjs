@@ -699,6 +699,8 @@ const mainActivityJava = `package com.lexiparcours.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -711,6 +713,8 @@ import android.media.PlaybackParams;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -721,6 +725,7 @@ import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.FileProvider;
@@ -737,6 +742,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -1009,6 +1015,7 @@ public class MainActivity extends BridgeActivity {
         mainWebView.setBackgroundColor(Color.parseColor("#020617"));
         mainWebView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         mainWebView.addJavascriptInterface(new AndroidUpdaterBridge(), "LexiAndroidUpdater");
+        mainWebView.addJavascriptInterface(new AndroidFilesBridge(), "LexiAndroidFiles");
         mainWebView.addJavascriptInterface(new AndroidTtsBridge(), "LexiAndroidTts");
         mainWebView.addJavascriptInterface(new AndroidNotificationsBridge(), "LexiAndroidNotifications");
 
@@ -1697,6 +1704,103 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
             }).start();
+        }
+    }
+
+    private class AndroidFilesBridge {
+        @JavascriptInterface
+        public String saveTextFile(String rawFileName, String rawMimeType, String content) {
+            JSONObject res = new JSONObject();
+            try {
+                String safeName = (rawFileName == null ? "lexiparcours-export.csv" : rawFileName)
+                        .replaceAll("[^A-Za-z0-9._-]", "_")
+                        .replaceAll("^[.]+", "");
+                if (safeName.isEmpty()) {
+                    safeName = "lexiparcours-export.csv";
+                }
+                String baseMime = (rawMimeType == null || rawMimeType.trim().isEmpty())
+                        ? "text/csv"
+                        : rawMimeType.split(";")[0].trim();
+                byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, baseMime);
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                    ContentResolver resolver = getContentResolver();
+                    Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri != null) {
+                        try (OutputStream out = resolver.openOutputStream(uri)) {
+                            if (out == null) {
+                                throw new Exception("Flux d'écriture indisponible.");
+                            }
+                            out.write(bytes);
+                            out.flush();
+                        }
+                        values.clear();
+                        values.put(MediaStore.Downloads.IS_PENDING, 0);
+                        resolver.update(uri, values, null, null);
+
+                        final String toastName = safeName;
+                        runOnUiThread(() -> Toast.makeText(
+                                MainActivity.this,
+                                "Enregistré dans Téléchargements/" + toastName,
+                                Toast.LENGTH_LONG).show());
+
+                        res.put("ok", true);
+                        res.put("location", "Téléchargements/" + safeName);
+                        return res.toString();
+                    }
+                }
+
+                // Fallback for Android 9 and below (or if MediaStore insert returned null):
+                // save to app cache and open native Share / Save chooser via FileProvider
+                File exportsDir = new File(getCacheDir(), "exports");
+                if (!exportsDir.exists()) {
+                    exportsDir.mkdirs();
+                }
+                File outFile = new File(exportsDir, safeName);
+                if (!outFile.getCanonicalPath().startsWith(exportsDir.getCanonicalPath() + File.separator)) {
+                    throw new SecurityException("Chemin de fichier invalide.");
+                }
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                final Uri shareUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        outFile);
+                final String finalMime = baseMime;
+                final String finalName = safeName;
+                runOnUiThread(() -> {
+                    Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                    shareIntent.setType(finalMime);
+                    shareIntent.putExtra(Intent.EXTRA_STREAM, shareUri);
+                    shareIntent.putExtra(Intent.EXTRA_SUBJECT, finalName);
+                    shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser = Intent.createChooser(shareIntent, "Enregistrer ou partager " + finalName);
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(chooser);
+                });
+
+                res.put("ok", true);
+                res.put("shared", true);
+                res.put("location", safeName);
+                return res.toString();
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("error", e.getMessage() != null ? e.getMessage() : "Erreur lors de l'export.");
+                } catch (Exception ignored) {
+                    // Ignore JSON error
+                }
+                return res.toString();
+            }
         }
     }
 

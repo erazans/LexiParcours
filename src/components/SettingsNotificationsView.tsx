@@ -37,6 +37,7 @@ import {
   ThemeMode,
   UserProgress,
 } from '../types/vocab';
+import {exportTextFile} from '../utils/fileExport';
 import {
   getGlobalSpeechRateMode,
   setGlobalSpeechRateMode,
@@ -150,21 +151,24 @@ export const SettingsNotificationsView: React.FC<
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     if (!onExportBackupJson) return;
     const json = onExportBackupJson();
-    const blob = new Blob([json], {type: 'application/json;charset=utf-8;'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const dateStr = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `lexiparcours-sauvegarde-${dateStr}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setBackupMessage({
-      ok: true,
-      text: 'Sauvegarde complète (.json) téléchargée sur votre appareil.',
-    });
+    const filename = `lexiparcours-sauvegarde-${dateStr}.json`;
+    const result = await exportTextFile(
+      filename,
+      json,
+      'application/json;charset=utf-8',
+    );
+    if (!result.cancelled) {
+      setBackupMessage({
+        ok: result.ok,
+        text: result.ok
+          ? `Sauvegarde complète (.json) exportée : ${result.message}`
+          : result.message,
+      });
+    }
   };
 
   const handleImportJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {

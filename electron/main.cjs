@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain, nativeTheme, net, session, shell} = require('electron');
+const {app, BrowserWindow, dialog, ipcMain, nativeTheme, net, session, shell} = require('electron');
 const {spawn} = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -365,6 +365,49 @@ function registerUpdaterIpc() {
       return {
         ok: false,
         error: err && err.message ? String(err.message) : 'Erreur lors de la mise à jour.',
+      };
+    }
+  });
+
+  ipcMain.handle('files:save-text-file', async (event, payload) => {
+    if (!isTrustedSender(event)) {
+      return {ok: false, error: 'Origine non autorisée.'};
+    }
+    try {
+      const rawName =
+        payload && typeof payload.fileName === 'string'
+          ? payload.fileName
+          : 'lexiparcours-export.csv';
+      const content =
+        payload && typeof payload.content === 'string' ? payload.content : '';
+      if (content.length > 25 * 1024 * 1024) {
+        return {ok: false, error: 'Fichier trop volumineux pour l’export.'};
+      }
+      const safeName = path.basename(rawName).replace(/[^A-Za-z0-9._-]/g, '_') || 'export.csv';
+      const ext = path.extname(safeName).replace(/^\./, '').toLowerCase();
+      const filters =
+        ext === 'csv'
+          ? [{name: 'Fichier CSV', extensions: ['csv']}, {name: 'Tous les fichiers', extensions: ['*']}]
+          : ext === 'json'
+            ? [{name: 'Sauvegarde JSON', extensions: ['json']}, {name: 'Tous les fichiers', extensions: ['*']}]
+            : [{name: 'Tous les fichiers', extensions: ['*']}];
+
+      const parentWin = BrowserWindow.fromWebContents(event.sender) || undefined;
+      const defaultPath = path.join(app.getPath('downloads'), safeName);
+      const result = await dialog.showSaveDialog(parentWin, {
+        title: 'Enregistrer le fichier',
+        defaultPath,
+        filters,
+      });
+      if (result.canceled || !result.filePath) {
+        return {ok: false, cancelled: true};
+      }
+      fs.writeFileSync(result.filePath, content, 'utf8');
+      return {ok: true, path: result.filePath};
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Impossible d’enregistrer le fichier.',
       };
     }
   });

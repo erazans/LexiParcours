@@ -762,7 +762,7 @@ export interface ImportResult {
 }
 
 export function parseImportedVocabulary(rawText: string): ImportResult {
-  const trimmed = rawText.trim();
+  const trimmed = rawText.replace(/^\uFEFF/, '').trim();
   if (!trimmed) return {words: [], skippedLines: 0};
 
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
@@ -917,8 +917,8 @@ export function exportListToCSV(list: VocabList): string {
       w.exampleSentence ?? '',
       w.exampleTranslation ?? '',
     ]
-      .map((val) => val.replace(/;/g, ','))
+      .map((val) => val.replace(/[\r\n]+/g, ' ').replace(/;/g, ','))
       .join(';'),
   );
-  return [header, ...rows].join('\n');
+  return '\uFEFF' + [header, ...rows].join('\r\n');
 }

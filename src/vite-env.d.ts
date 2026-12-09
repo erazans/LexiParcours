@@ -56,13 +56,31 @@ export interface AndroidNotificationsBridge {
   openNotificationSettings: () => void;
 }
 
+export interface ElectronFilesBridge {
+  saveTextFile: (
+    fileName: string,
+    content: string,
+    mimeType?: string,
+  ) => Promise<{ok: boolean; cancelled?: boolean; path?: string; error?: string}>;
+}
+
+export interface AndroidFilesBridge {
+  saveTextFile: (
+    fileName: string,
+    mimeType: string,
+    content: string,
+  ) => string;
+}
+
 declare global {
   const __APP_VERSION__: string;
   const __GITHUB_REPO__: string;
 
   interface Window {
     lexiUpdater?: ElectronUpdaterBridge;
+    lexiFiles?: ElectronFilesBridge;
     LexiAndroidUpdater?: AndroidUpdaterBridge;
+    LexiAndroidFiles?: AndroidFilesBridge;
     LexiAndroidTts?: AndroidTtsBridge;
     LexiAndroidNotifications?: AndroidNotificationsBridge;
     __lexiAndroidUpdateEvent?: (event: NativeUpdateProgressEvent) => void;

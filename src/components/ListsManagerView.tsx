@@ -38,6 +38,7 @@ import {
   exportListToCSV,
   parseImportedVocabulary,
 } from '../utils/exerciseEngine';
+import {exportTextFile, sanitizeExportFilename} from '../utils/fileExport';
 import {extractVocabularyFromPdf} from '../utils/pdfImport';
 import {speakText} from '../utils/speech';
 import {JapaneseSentenceDisplay} from './JapaneseTermDisplay';
@@ -537,16 +538,22 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
     setEditingWordId(null);
   };
 
-  const handleExportCSV = (list: VocabList, e?: React.MouseEvent) => {
+  const handleExportCSV = async (list: VocabList, e?: React.MouseEvent) => {
     e?.stopPropagation();
     const csv = exportListToCSV(list);
-    const blob = new Blob([csv], {type: 'text/csv;charset=utf-8;'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${list.name.toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const filename = sanitizeExportFilename(list.name, 'csv', 'liste-vocabulaire');
+    const result = await exportTextFile(
+      filename,
+      csv,
+      'text/csv;charset=utf-8',
+    );
+    if (!result.cancelled) {
+      setImportBanner(
+        result.ok
+          ? `Liste « ${list.name} » exportée : ${result.message}`
+          : result.message,
+      );
+    }
   };
 
   const handleToggleGroupList = (id: string) => {

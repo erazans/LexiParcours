@@ -20,3 +20,12 @@ contextBridge.exposeInMainWorld('lexiUpdater', {
     };
   },
 });
+
+contextBridge.exposeInMainWorld('lexiFiles', {
+  saveTextFile: (fileName, content, mimeType) =>
+    ipcRenderer.invoke('files:save-text-file', {
+      fileName,
+      content,
+      mimeType,
+    }),
+});
