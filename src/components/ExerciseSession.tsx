@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Delete,
   Headphones,
-  Heart,
   Image as ImageIcon,
   Keyboard,
   Lightbulb,
@@ -104,7 +103,6 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 }) => {
   const [queue, setQueue] = useState<ExerciseItem[]>(initialExercises);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [hearts, setHearts] = useState(5);
   const [firstTryCorrect, setFirstTryCorrect] = useState(0);
   const [totalAttempts, setTotalAttempts] = useState(0);
   const [completed, setCompleted] = useState(false);
@@ -277,7 +275,6 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
         });
       } else {
         playFeedbackSound('wrong', soundEnabled);
-        setHearts((h) => Math.max(1, h - 1));
         setFeedback({
           status: 'wrong',
           title: 'Pas tout à fait',
@@ -679,6 +676,12 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     handleCheck,
   ]);
 
+  useEffect(() => {
+    if (feedback) {
+      window.scrollTo({top: 0, behavior: 'smooth'});
+    }
+  }, [feedback]);
+
   if (completed) {
     const baseCount = Math.max(1, initialExercises.length);
     const accuracy = Math.min(
@@ -789,10 +792,10 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
       spokenTranscript.trim().length > 0);
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-140px)] max-w-3xl flex-col justify-between pb-6">
+    <div className="mx-auto flex min-h-[calc(100dvh-28px)] max-w-3xl flex-col justify-between pb-2 sm:min-h-[calc(100vh-120px)] sm:pb-6">
       {/* Top exercise progress bar */}
       <div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
             onClick={() => {
@@ -800,7 +803,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
               onExit();
             }}
             aria-label="Quitter la leçon"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 sm:h-11 sm:w-11 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
             <X className="h-5 w-5" />
           </button>
@@ -828,16 +831,71 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
             <Turtle className="h-3.5 w-3.5 shrink-0" />
             <span>{speechRateMode === 'slow' ? '0.75x' : '1.0x'}</span>
           </button>
-
-          <div className="flex items-center gap-1.5 font-mono text-sm font-semibold text-rose-600 tabular-nums dark:text-rose-400 whitespace-nowrap shrink-0">
-            <Heart className="h-5 w-5 fill-rose-500 text-rose-500 shrink-0" />
-            <span>{hearts}</span>
-          </div>
         </div>
 
+        {/* Feedback Banner & Continuer Button (always visible right above the question) */}
+        {feedback && (
+          <div
+            role="status"
+            className={`mt-4 flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 ${
+              feedback.status === 'correct'
+                ? 'border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/50'
+                : feedback.status === 'skipped'
+                  ? 'border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80'
+                  : 'border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50'
+            }`}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              {feedback.status === 'correct' ? (
+                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <AlertCircle
+                  className={`mt-0.5 h-6 w-6 shrink-0 ${
+                    feedback.status === 'skipped'
+                      ? 'text-slate-600 dark:text-slate-300'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                />
+              )}
+              <div className="min-w-0">
+                <div
+                  className={`font-display text-base font-bold ${
+                    feedback.status === 'correct'
+                      ? 'text-emerald-900 dark:text-emerald-200'
+                      : feedback.status === 'skipped'
+                        ? 'text-slate-900 dark:text-slate-100'
+                        : 'text-rose-900 dark:text-rose-200'
+                  }`}
+                >
+                  {feedback.title}
+                </div>
+                {feedback.detail && (
+                  <div className="mt-0.5 font-jp text-sm text-slate-700 dark:text-slate-300">
+                    {feedback.detail}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleContinue}
+              className={`min-h-[46px] w-full rounded-xl px-7 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 sm:w-auto ${
+                feedback.status === 'correct'
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : feedback.status === 'skipped'
+                    ? 'bg-slate-800 text-white hover:bg-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white'
+                    : 'bg-rose-600 text-white hover:bg-rose-700'
+              }`}
+            >
+              Continuer
+            </button>
+          </div>
+        )}
+
         {/* Exercise stage card */}
-        <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between gap-4 text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 sm:mt-5 sm:p-7 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between gap-3 text-xs font-medium text-slate-500 dark:text-slate-400">
             <div className="flex items-center gap-2 min-w-0">
               <TypeIcon className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="truncate">{TYPE_META[current.type].label}</span>
@@ -879,20 +937,20 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
             </div>
           </div>
 
-          <h2 className="mt-3 font-display text-xl font-bold text-slate-900 sm:text-2xl dark:text-slate-100">
+          <h2 className="mt-2 font-display text-base font-bold leading-snug text-slate-900 sm:mt-3 sm:text-2xl dark:text-slate-100">
             {current.instruction}
           </h2>
 
           {/* === 1. COMPREHENSION ECRITE (READING) === */}
           {current.type === 'reading' && (
-            <div className="mt-6 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-700 dark:bg-slate-800/60">
-                <div className="flex items-center gap-4 min-w-0">
+            <div className="mt-3.5 space-y-3.5 sm:mt-6 sm:space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-5 dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="flex items-center gap-3 min-w-0 sm:gap-4">
                   <VocabIllustration
                     term={current.word.term}
                     translation={current.word.translation}
                     category={current.word.category}
-                    className="h-16 w-16"
+                    className="h-12 w-12 sm:h-16 sm:w-16"
                   />
                   <div className="min-w-0">
                     <JapaneseTermDisplay
@@ -900,10 +958,10 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                       reading={current.promptReading}
                       romaji={current.promptRomaji}
                       mode={readingDisplayMode}
-                      sizeClass="text-2xl sm:text-3xl"
+                      sizeClass="text-xl sm:text-3xl"
                     />
                     {current.promptExampleSentence ? (
-                      <div className="mt-2.5 flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                      <div className="mt-1.5 flex items-center gap-1.5 text-slate-600 sm:mt-2.5 dark:text-slate-300">
                         <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
                           Ex :
                         </span>
@@ -911,12 +969,12 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                           sentence={current.promptExampleSentence}
                           mode={readingDisplayMode}
                           extraMappings={extraFuriganaMappings}
-                          className="text-sm leading-loose text-slate-700 dark:text-slate-300"
+                          className="text-xs leading-relaxed text-slate-700 sm:text-sm sm:leading-loose dark:text-slate-300"
                         />
                       </div>
                     ) : (
                       current.promptSubtext && (
-                        <div className="mt-2 font-jp text-sm text-slate-600 dark:text-slate-300">
+                        <div className="mt-1.5 font-jp text-xs text-slate-600 sm:mt-2 sm:text-sm dark:text-slate-300">
                           {current.promptSubtext}
                         </div>
                       )
@@ -927,14 +985,14 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                 <button
                   type="button"
                   onClick={() => playAudio(0.95)}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:text-sky-300 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700 sm:min-h-[44px] sm:px-4 sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:text-sky-300 whitespace-nowrap shrink-0"
                 >
                   <Volume2 className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
                   <span>Écouter</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3">
                 {current.options?.map((option, idx) => {
                   const isSelected = selectedOption === option;
                   const isAnswer =
@@ -967,7 +1025,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         playFeedbackSound('tap', soundEnabled);
                         setSelectedOption(option);
                       }}
-                      className={`flex min-h-[56px] items-center gap-3 rounded-xl border px-4 py-3 text-left text-base transition-colors ${style}`}
+                      className={`flex min-h-[46px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm transition-colors sm:min-h-[54px] sm:px-4 sm:py-3 sm:text-base ${style}`}
                     >
                       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/20 font-mono text-xs font-semibold">
                         {idx + 1}
@@ -984,23 +1042,23 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 
           {/* === 2. EXPRESSION ECRITE (WRITING WITH AUTO ROMAJI->KANA & FULL KANA KEYBOARD) === */}
           {current.type === 'writing' && (
-            <div className="mt-6 space-y-5">
-              <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-700 dark:bg-slate-800/60">
+            <div className="mt-3.5 space-y-3.5 sm:mt-6 sm:space-y-5">
+              <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:gap-4 sm:p-5 dark:border-slate-700 dark:bg-slate-800/60">
                 <VocabIllustration
                   term={current.word.term}
                   translation={current.word.translation}
                   category={current.word.category}
-                  className="h-16 w-16"
+                  className="h-12 w-12 sm:h-16 sm:w-16"
                 />
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     À traduire en {langOption.label} ({targetScriptLabel})
                   </div>
-                  <div className="mt-1 font-display text-2xl font-bold text-slate-900 sm:text-3xl dark:text-slate-100">
+                  <div className="mt-0.5 font-display text-xl font-bold text-slate-900 sm:mt-1 sm:text-3xl dark:text-slate-100">
                     {current.prompt}
                   </div>
                   {current.promptSubtext && (
-                    <div className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
+                    <div className="mt-1 text-xs text-slate-600 sm:mt-1.5 sm:text-sm dark:text-slate-300">
                       {current.promptSubtext}
                     </div>
                   )}
@@ -1177,16 +1235,16 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 
           {/* === 3. CONSTRUCTION DE PHRASE (SENTENCE BUILDING WITH AUDIO ON CLICK & FURIGANA) === */}
           {current.type === 'sentence' && (
-            <div className="mt-6 space-y-6">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-700 dark:bg-slate-800/60">
+            <div className="mt-3.5 space-y-3.5 sm:mt-6 sm:space-y-5">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-5 dark:border-slate-700 dark:bg-slate-800/60">
                 <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   Traduisez cette phrase en {langOption.label}
                 </div>
-                <div className="mt-1 font-display text-xl font-bold text-slate-900 sm:text-2xl dark:text-slate-100">
+                <div className="mt-1 font-display text-lg font-bold text-slate-900 sm:text-2xl dark:text-slate-100">
                   {current.prompt}
                 </div>
                 {current.promptSubtext && (
-                  <div className="mt-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  <div className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                     {current.promptSubtext}
                   </div>
                 )}
@@ -1202,7 +1260,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedTokenIndices([])}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
                     >
                       <RotateCcw className="h-3.5 w-3.5 shrink-0" />
                       <span>Effacer</span>
@@ -1210,7 +1268,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   )}
                 </div>
 
-                <div className="mt-2 flex min-h-[76px] flex-wrap items-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/40 p-3.5 dark:border-slate-700 dark:bg-slate-800/40">
+                <div className="mt-1.5 flex min-h-[60px] flex-wrap items-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/40 p-2.5 sm:mt-2 sm:min-h-[72px] sm:p-3.5 dark:border-slate-700 dark:bg-slate-800/40">
                   {selectedTokenIndices.length === 0 ? (
                     <span className="text-sm text-slate-400 dark:text-slate-500">
                       Cliquez sur les mots japonais ci-dessous dans l’ordre…
@@ -1339,33 +1397,33 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 
           {/* === 4. COMPREHENSION ORALE (LISTENING) === */}
           {current.type === 'listening' && (
-            <div className="mt-6 space-y-6">
-              <div className="flex flex-col items-center justify-center rounded-xl border border-sky-200 bg-sky-50/50 p-6 text-center dark:border-sky-800 dark:bg-sky-950/30">
-                <div className="flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-3.5 space-y-3.5 sm:mt-5 sm:space-y-5">
+              <div className="flex flex-col items-center justify-center rounded-xl border border-sky-200 bg-sky-50/50 p-3.5 text-center sm:p-5 dark:border-sky-800 dark:bg-sky-950/30">
+                <div className="grid w-full max-w-md grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => playAudio(0.95)}
-                    className={`inline-flex min-h-[52px] items-center justify-center gap-2.5 rounded-xl px-6 py-3 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap sm:min-h-[50px] sm:px-5 ${
                       isSpeakingAudio
                         ? 'bg-sky-700'
                         : 'bg-sky-600 hover:bg-sky-700'
                     }`}
                   >
-                    <Volume2 className="h-5 w-5 shrink-0" />
+                    <Volume2 className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" />
                     <span>{isSpeakingAudio ? 'Lecture…' : 'Écouter'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => playAudio(0.62)}
-                    className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-sky-200 bg-white px-5 py-3 text-sm font-semibold text-sky-800 hover:bg-sky-50 dark:border-sky-700 dark:bg-slate-900 dark:text-sky-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-sky-200 bg-white px-3 py-2.5 text-sm font-semibold text-sky-800 hover:bg-sky-50 dark:border-sky-700 dark:bg-slate-900 dark:text-sky-300 dark:hover:bg-slate-800 whitespace-nowrap sm:min-h-[50px] sm:px-5"
                   >
-                    <Turtle className="h-5 w-5 shrink-0 text-sky-600 dark:text-sky-400" />
+                    <Turtle className="h-4 w-4 shrink-0 text-sky-600 sm:h-5 sm:w-5 dark:text-sky-400" />
                     <span>Écoute lente</span>
                   </button>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-600 sm:mt-3.5 sm:gap-3 dark:text-slate-300">
                   <span>Langue audio : {langOption.label}</span>
                   {current.isDictation && current.promptSubtext && (
                     <>
@@ -1414,11 +1472,11 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     onChange={(e) => handleTypingChange(e.target.value)}
                     onBlur={handleTypingBlur}
                     placeholder="Tapez en rōmaji (converti en kana) ou en japonais…"
-                    className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 font-jp text-base font-medium text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:focus:ring-sky-900/40"
+                    className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-jp text-base font-medium text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:focus:ring-sky-900/40"
                   />
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3">
+                <div className="grid grid-cols-1 gap-2 sm:gap-3">
                   {current.options?.map((option, idx) => {
                     const isSelected = selectedOption === option;
                     const isAnswer =
@@ -1451,7 +1509,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                           playFeedbackSound('tap', soundEnabled);
                           setSelectedOption(option);
                         }}
-                        className={`flex min-h-[54px] items-center gap-3 rounded-xl border px-4 py-3 text-left font-jp text-base transition-colors ${style}`}
+                        className={`flex min-h-[46px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left font-jp text-base transition-colors sm:min-h-[52px] sm:px-4 sm:py-3 ${style}`}
                       >
                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/20 font-mono text-xs font-semibold">
                           {idx + 1}
@@ -1470,14 +1528,14 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
           {/* === 5 & 7. EXPRESSION ORALE & EXPRESSION ORALE ILLUSTREE (SPEAKING & VISUAL-SPEAKING) === */}
           {(current.type === 'speaking' ||
             current.type === 'visual-speaking') && (
-            <div className="mt-6 space-y-6">
-              <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50/70 p-6 text-center dark:border-slate-700 dark:bg-slate-800/60">
+            <div className="mt-3.5 space-y-4 sm:mt-6 sm:space-y-5">
+              <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-center sm:p-6 dark:border-slate-700 dark:bg-slate-800/60">
                 {current.type === 'visual-speaking' && (
                   <VocabIllustration
                     term={current.word.term}
                     translation={current.word.translation}
                     category={current.word.category}
-                    className="mb-4 h-28 w-28"
+                    className="mb-3 h-20 w-20 sm:mb-4 sm:h-28 sm:w-28"
                   />
                 )}
 
@@ -1486,7 +1544,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     sentence={current.prompt}
                     mode={readingDisplayMode}
                     extraMappings={extraFuriganaMappings}
-                    className="text-2xl font-bold leading-loose sm:text-3xl"
+                    className="text-xl font-bold leading-relaxed sm:text-3xl sm:leading-loose"
                     align="center"
                   />
                 ) : (
@@ -1495,22 +1553,22 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     reading={current.promptReading}
                     romaji={current.promptRomaji}
                     mode={readingDisplayMode}
-                    sizeClass="text-2xl sm:text-3xl"
+                    sizeClass="text-xl sm:text-3xl"
                     align="center"
                   />
                 )}
 
                 {current.promptSubtext && (
-                  <div className="mt-2 text-sm font-medium text-slate-600 dark:text-slate-300">
+                  <div className="mt-1.5 text-sm font-medium text-slate-600 dark:text-slate-300">
                     {current.promptSubtext}
                   </div>
                 )}
 
-                <div className="mt-4 flex justify-center">
+                <div className="mt-3 flex justify-center sm:mt-4">
                   <button
                     type="button"
                     onClick={() => playAudio(0.88)}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:text-sky-300 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:border-sky-300 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:text-sky-300 whitespace-nowrap shrink-0"
                   >
                     <Volume2 className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
                     <span>Écouter le modèle</span>
@@ -1518,7 +1576,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col items-center gap-4">
+              <div className="flex flex-col items-center gap-3">
                 <button
                   type="button"
                   disabled={Boolean(feedback) || !sttSupported}
@@ -1585,14 +1643,14 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
 
           {/* === 6. ASSOCIATION DE PAIRES (DUOLINGO PAIR MATCHING) === */}
           {current.type === 'pairs' && current.pairs && (
-            <div className="mt-6 space-y-4">
+            <div className="mt-3.5 space-y-2.5 sm:mt-5 sm:space-y-3.5">
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 Touchez un mot japonais à gauche puis sa traduction française à droite ({matchedPairIds.length}/{current.pairs.length} paires).
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
                 {/* Left Column: Japanese terms */}
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   {current.pairs.map((p) => {
                     const isMatched = matchedPairIds.includes(p.wordId);
                     const isSelected = selectedJpPairId === p.wordId;
@@ -1604,7 +1662,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         onClick={() =>
                           handleSelectPairCard('jp', p.wordId, p.audioText)
                         }
-                        className={`flex min-h-[64px] w-full items-center justify-center rounded-xl border px-3 py-2.5 text-center transition-colors ${
+                        className={`flex min-h-[50px] w-full items-center justify-center rounded-xl border px-2.5 py-2 text-center transition-colors sm:min-h-[60px] sm:px-3 sm:py-2.5 ${
                           isMatched
                             ? 'border-emerald-200 bg-emerald-50/50 text-emerald-700 opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400'
                             : isSelected
@@ -1619,7 +1677,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                           reading={p.reading}
                           romaji={p.romaji}
                           mode={readingDisplayMode}
-                          sizeClass="text-lg sm:text-xl"
+                          sizeClass="text-base sm:text-xl"
                           align="center"
                         />
                       </button>
@@ -1628,7 +1686,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                 </div>
 
                 {/* Right Column: French translations */}
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   {shuffledFrPairs.map((p) => {
                     const isMatched = matchedPairIds.includes(p.wordId);
                     const isSelected = selectedFrPairId === p.wordId;
@@ -1638,7 +1696,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         type="button"
                         disabled={isMatched || Boolean(feedback)}
                         onClick={() => handleSelectPairCard('fr', p.wordId)}
-                        className={`flex min-h-[64px] w-full items-center justify-center rounded-xl border px-3 py-2.5 text-center text-sm font-semibold transition-colors sm:text-base ${
+                        className={`flex min-h-[50px] w-full items-center justify-center rounded-xl border px-2.5 py-2 text-center text-sm font-semibold transition-colors sm:min-h-[60px] sm:px-3 sm:py-2.5 sm:text-base ${
                           isMatched
                             ? 'border-emerald-200 bg-emerald-50/50 text-emerald-700 opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400'
                             : isSelected
@@ -1659,67 +1717,10 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
         </div>
       </div>
 
-      {/* Bottom Action & Feedback Bar */}
-      <div className="mt-6">
-        {feedback ? (
-          <div
-            role="status"
-            className={`flex flex-col gap-4 rounded-2xl border p-5 sm:flex-row sm:items-center sm:justify-between ${
-              feedback.status === 'correct'
-                ? 'border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/50'
-                : feedback.status === 'skipped'
-                  ? 'border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80'
-                  : 'border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50'
-            }`}
-          >
-            <div className="flex items-start gap-3 min-w-0">
-              {feedback.status === 'correct' ? (
-                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <AlertCircle
-                  className={`mt-0.5 h-6 w-6 shrink-0 ${
-                    feedback.status === 'skipped'
-                      ? 'text-slate-600 dark:text-slate-300'
-                      : 'text-rose-600 dark:text-rose-400'
-                  }`}
-                />
-              )}
-              <div className="min-w-0">
-                <div
-                  className={`font-display text-base font-bold ${
-                    feedback.status === 'correct'
-                      ? 'text-emerald-900 dark:text-emerald-200'
-                      : feedback.status === 'skipped'
-                        ? 'text-slate-900 dark:text-slate-100'
-                        : 'text-rose-900 dark:text-rose-200'
-                  }`}
-                >
-                  {feedback.title}
-                </div>
-                {feedback.detail && (
-                  <div className="mt-0.5 font-jp text-sm text-slate-700 dark:text-slate-300">
-                    {feedback.detail}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleContinue}
-              className={`min-h-[48px] rounded-xl px-7 py-3 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                feedback.status === 'correct'
-                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                  : feedback.status === 'skipped'
-                    ? 'bg-slate-800 text-white hover:bg-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white'
-                    : 'bg-rose-600 text-white hover:bg-rose-700'
-              }`}
-            >
-              Continuer
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      {/* Bottom Action Bar — sticky so Passer / Vérifier stay visible without scrolling */}
+      {!feedback && (
+        <div className="sticky bottom-0 z-20 mt-3 pt-1">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-md sm:p-4 dark:border-slate-800 dark:bg-slate-900/95">
             <button
               type="button"
               onClick={() => submitResult(false)}
@@ -1733,14 +1734,14 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                 type="button"
                 disabled={!canCheck}
                 onClick={handleCheck}
-                className="min-h-[48px] rounded-xl bg-emerald-600 px-7 py-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 whitespace-nowrap shrink-0"
+                className="min-h-[44px] rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 sm:min-h-[48px] sm:px-7 sm:py-3 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 whitespace-nowrap shrink-0"
               >
                 Vérifier
               </button>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

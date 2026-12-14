@@ -17,6 +17,7 @@ import {
   isKatakanaText,
   kanaToRomaji,
 } from './japaneseScript';
+import {buildContextualJapaneseSentence} from './contextualSentences';
 
 export function normalizeText(input: string, stripAccents = true): string {
   let out = input.trim().toLowerCase();
@@ -200,12 +201,7 @@ export function getSentencePair(
 
   const prefix = targetLang.slice(0, 2).toLowerCase();
   if (prefix === 'ja') {
-    const tokens = ['わたし', 'は', '今日', word.term, 'を', 'おぼえます'];
-    return {
-      sentence: tokens.join(''),
-      tokens,
-      translation: `Aujourd’hui je mémorise « ${word.translation} »`,
-    };
+    return buildContextualJapaneseSentence(word);
   }
   if (prefix === 'en') {
     const tokens = ['I', 'remember', 'the', 'word', word.term, 'today'];

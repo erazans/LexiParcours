@@ -1,15 +1,19 @@
-import React, {useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
+  BarChart3,
   Bell,
   BellRing,
+  CalendarDays,
   Check,
   CheckCheck,
   Cloud,
   Copy,
   Download,
   FileJson,
+  Flame,
   Gauge,
   Languages,
+  Layers,
   Monitor,
   Moon,
   Package,
@@ -19,9 +23,11 @@ import {
   Snowflake,
   Sparkles,
   Sun,
+  Target,
   Upload,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import {
   getSystemNotificationPermission,
@@ -48,13 +54,42 @@ import {PWAInstallButton} from './PWAInstallButton';
 import {QrSyncPanel} from './QrSyncPanel';
 import {ReminderTimePicker} from './ReminderTimePicker';
 
-type SettingsSubTab = 'general' | 'sync' | 'reminders' | 'installers';
+export type SettingsSubTab =
+  | 'dashboard'
+  | 'general'
+  | 'sync'
+  | 'reminders'
+  | 'installers';
+
+export interface DashboardTrackingData {
+  rank: {
+    level: number;
+    title: string;
+    currentLevelXp: number;
+    nextLevelXp: number;
+  };
+  dailyPct: number;
+  weeklySummary: {
+    activeDays7: number;
+    dayDots: {key: string; label: string; active: boolean}[];
+    masteredWordsCount: number;
+    totalExercises: number;
+  };
+  totalWordsCount: number;
+  masteredCharsCount: number;
+  totalCharsCount: number;
+}
 
 interface SettingsNotificationsViewProps {
   progress: UserProgress;
   dueFlashcardsCount: number;
   cloudSync: CloudSyncState;
   updater: AppUpdaterController;
+  dashboardData?: DashboardTrackingData;
+  initialSubTab?: SettingsSubTab | null;
+  onConsumeInitialSubTab?: () => void;
+  onOpenKanaKanji?: () => void;
+  onOpenFlashcards?: () => void;
   onCreateNewSyncKey: () => Promise<string>;
   onConnectWithSyncKey: (rawKey: string) => Promise<boolean>;
   onDisconnectSync: () => void;
@@ -120,6 +155,11 @@ export const SettingsNotificationsView: React.FC<
   dueFlashcardsCount,
   cloudSync,
   updater,
+  dashboardData,
+  initialSubTab,
+  onConsumeInitialSubTab,
+  onOpenKanaKanji,
+  onOpenFlashcards,
   onCreateNewSyncKey,
   onConnectWithSyncKey,
   onDisconnectSync,
@@ -134,7 +174,17 @@ export const SettingsNotificationsView: React.FC<
 }) => {
   const isAndroidNative =
     typeof window !== 'undefined' && Boolean(window.LexiAndroidNotifications);
-  const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>('general');
+  const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>(
+    initialSubTab ?? 'general',
+  );
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setActiveSubTab(initialSubTab);
+      onConsumeInitialSubTab?.();
+    }
+  }, [initialSubTab, onConsumeInitialSubTab]);
+
   const [speechRateMode, setSpeechRateMode] = useState<'normal' | 'slow'>(() =>
     getGlobalSpeechRateMode(),
   );
@@ -268,7 +318,19 @@ export const SettingsNotificationsView: React.FC<
     shortLabel: string;
     icon: React.FC<{className?: string}>;
     badge?: string;
+    fullWidthMobile?: boolean;
   }[] = [
+    ...(dashboardData
+      ? [
+          {
+            id: 'dashboard' as SettingsSubTab,
+            label: 'Tableau de bord',
+            shortLabel: 'Tableau de bord & Suivi',
+            icon: BarChart3,
+            fullWidthMobile: true,
+          },
+        ]
+      : []),
     {
       id: 'general',
       label: 'Général & Audio',
@@ -314,7 +376,9 @@ export const SettingsNotificationsView: React.FC<
         <div
           role="tablist"
           aria-label="Catégories de paramètres"
-          className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1.5 sm:grid-cols-4 dark:bg-slate-800"
+          className={`mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1.5 dark:bg-slate-800 ${
+            dashboardData ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+          }`}
         >
           {subTabs.map((tab) => {
             const Icon = tab.icon;
@@ -327,6 +391,8 @@ export const SettingsNotificationsView: React.FC<
                 aria-selected={active}
                 onClick={() => setActiveSubTab(tab.id)}
                 className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  tab.fullWidthMobile ? 'col-span-2 sm:col-span-1' : ''
+                } ${
                   active
                     ? 'bg-white text-emerald-700 shadow-2xs dark:bg-slate-950 dark:text-emerald-400'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -345,6 +411,205 @@ export const SettingsNotificationsView: React.FC<
           })}
         </div>
       </section>
+
+      {/* SUB-TAB 0: TABLEAU DE BORD & SUIVI (Mobile & Tablet access) */}
+      {activeSubTab === 'dashboard' && dashboardData && (
+        <div className="space-y-5">
+          {/* Streak, XP & Player Rank */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-amber-50/70 p-4 dark:bg-amber-950/40">
+                <div className="flex items-center justify-between gap-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Flame className="h-4 w-4 fill-amber-500 text-amber-500 shrink-0" />
+                    <span>Série</span>
+                  </span>
+                  {progress.streakFreezeEnabled && (
+                    <span
+                      title="Gel de série activé dans les paramètres"
+                      className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-300"
+                    >
+                      ❄️ Gel
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {progress.streakDays} j
+                </div>
+              </div>
+              <div className="rounded-xl bg-emerald-50/70 p-4 dark:bg-emerald-950/40">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  <Zap className="h-4 w-4 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
+                  <span>Total XP</span>
+                </div>
+                <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {progress.xp}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <div className="flex items-center justify-between text-xs sm:text-sm">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Niveau {dashboardData.rank.level} · {dashboardData.rank.title}
+                </span>
+                <span className="font-mono text-slate-500 tabular-nums dark:text-slate-400">
+                  {dashboardData.rank.currentLevelXp}/{dashboardData.rank.nextLevelXp} XP
+                </span>
+              </div>
+              <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all dark:bg-emerald-500"
+                  style={{
+                    width: `${Math.max(
+                      4,
+                      Math.round(
+                        (dashboardData.rank.currentLevelXp /
+                          Math.max(1, dashboardData.rank.nextLevelXp)) *
+                          100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Daily Goal */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                <Target className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Objectif du jour</span>
+              </div>
+              <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                {progress.dailyXp}/{progress.dailyGoalXp} XP
+              </span>
+            </div>
+            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                style={{width: `${Math.max(4, dashboardData.dailyPct)}%`}}
+              />
+            </div>
+            <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+              {dashboardData.dailyPct >= 100
+                ? 'Objectif validé pour aujourd’hui !'
+                : `Encore ${Math.max(0, progress.dailyGoalXp - progress.dailyXp)} XP pour valider votre journée.`}
+            </p>
+          </section>
+
+          {/* Weekly 7-Day Activity Summary */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                <CalendarDays className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Bilan des 7 derniers jours</span>
+              </div>
+              <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                {dashboardData.weeklySummary.activeDays7}/7 j
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-7 gap-1.5">
+              {dashboardData.weeklySummary.dayDots.map((d) => (
+                <div
+                  key={d.key}
+                  title={`${d.key} : ${d.active ? 'Jour étudié' : 'Repos'}`}
+                  className={`flex h-9 items-center justify-center rounded-lg font-mono text-xs font-bold ${
+                    d.active
+                      ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                      : 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
+                  }`}
+                >
+                  {d.label}
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2.5 border-t border-slate-100 pt-4 text-xs dark:border-slate-800">
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/70">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Mots maîtrisés
+                </div>
+                <div className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {dashboardData.weeklySummary.masteredWordsCount}
+                  <span className="text-xs font-normal text-slate-400">
+                    /{dashboardData.totalWordsCount}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/70">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Exos terminés
+                </div>
+                <div className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {dashboardData.weeklySummary.totalExercises}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/70">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Cartes dues
+                </div>
+                <div className="mt-1 font-mono text-base font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                  {dueFlashcardsCount}
+                </div>
+              </div>
+            </div>
+
+            {onOpenFlashcards && dueFlashcardsCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenFlashcards}
+                className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <Layers className="h-4 w-4 shrink-0" />
+                <span>Réviser les {dueFlashcardsCount} cartes mémo dues</span>
+              </button>
+            )}
+          </section>
+
+          {/* Kana & Kanji N5 Progress */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Kana & Kanji N5</span>
+              </div>
+              <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                {dashboardData.masteredCharsCount}/{dashboardData.totalCharsCount}
+              </span>
+            </div>
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-emerald-600 transition-all dark:bg-emerald-500"
+                style={{
+                  width: `${Math.max(
+                    3,
+                    Math.round(
+                      (dashboardData.masteredCharsCount /
+                        Math.max(1, dashboardData.totalCharsCount)) *
+                        100,
+                    ),
+                  )}%`,
+                }}
+              />
+            </div>
+            <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Pratiquez les Hiragana, Katakana, combinaisons (Yōon) et les Kanji officiels de 1re année avec tracés et QCM.
+            </p>
+            {onOpenKanaKanji && (
+              <button
+                type="button"
+                onClick={onOpenKanaKanji}
+                className="mt-4 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-300"
+              >
+                Ouvrir l’atelier d’écriture
+              </button>
+            )}
+          </section>
+        </div>
+      )}
 
       {/* SUB-TAB 1: GÉNÉRAL & AUDIO */}
       {activeSubTab === 'general' && (

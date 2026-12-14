@@ -30,7 +30,10 @@ import {
   OfflineIndicator,
   PWAInstallButton,
 } from './components/PWAInstallButton';
-import {SettingsNotificationsView} from './components/SettingsNotificationsView';
+import {
+  SettingsNotificationsView,
+  SettingsSubTab,
+} from './components/SettingsNotificationsView';
 import {WorkbookExercisesView} from './components/WorkbookExercisesView';
 import {ALL_CHARACTERS} from './data/japaneseCurriculum';
 import {getPlayerRank, useAppStore} from './hooks/useAppStore';
@@ -68,6 +71,8 @@ export default function App() {
   const [targetWorkbookLesson, setTargetWorkbookLesson] = useState<
     number | null
   >(null);
+  const [targetSettingsSubTab, setTargetSettingsSubTab] =
+    useState<SettingsSubTab | null>(null);
 
   // Global keyboard shortcut Ctrl+K / Cmd+K to open search modal (5A)
   useEffect(() => {
@@ -145,6 +150,11 @@ export default function App() {
     store.progress.totalExercisesCompleted,
     store.lists,
   ]);
+
+  const totalWordsCount = useMemo(
+    () => store.lists.reduce((sum, l) => sum + l.words.length, 0),
+    [store.lists],
+  );
 
   const dailyPct = Math.min(
     100,
@@ -282,7 +292,7 @@ export default function App() {
           className="sticky top-0 z-50 h-safe-top w-full bg-black lg:hidden"
         />
         <div className="px-safe">
-          <div className="px-4 py-5 pb-safe sm:px-6 lg:px-8">
+          <div className="px-3.5 py-2.5 pb-safe sm:px-6 sm:py-5 lg:px-8">
             <ExerciseSession
               level={session.level}
               exercises={session.exercises}
@@ -322,26 +332,31 @@ export default function App() {
           </span>
 
           <div className="flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums shrink-0 sm:gap-2">
-            <span
-              className="inline-flex items-center gap-1 text-amber-600 whitespace-nowrap dark:text-amber-400"
-              title={
-                store.progress.streakFreezeEnabled
-                  ? 'Gel de série activé ❄️'
-                  : 'Série quotidienne'
-              }
+            <button
+              type="button"
+              onClick={() => {
+                setOpenImportInitially(false);
+                setTargetSettingsSubTab('dashboard');
+                setActiveTab('settings');
+              }}
+              aria-label="Ouvrir le tableau de bord et le suivi"
+              title="Ouvrir le tableau de bord et le suivi"
+              className="inline-flex items-center gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              <Flame className="h-3.5 w-3.5 fill-amber-500 text-amber-500 shrink-0" />
-              {store.progress.streakDays}j
-              {store.progress.streakFreezeEnabled && (
-                <span className="text-[11px]" aria-label="Gel de série actif">
-                  ❄️
-                </span>
-              )}
-            </span>
-            <span className="inline-flex items-center gap-1 text-emerald-700 whitespace-nowrap dark:text-emerald-400">
-              <Zap className="h-3.5 w-3.5 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
-              {store.progress.xp}
-            </span>
+              <span className="inline-flex items-center gap-1 text-amber-600 whitespace-nowrap dark:text-amber-400">
+                <Flame className="h-3.5 w-3.5 fill-amber-500 text-amber-500 shrink-0" />
+                {store.progress.streakDays}j
+                {store.progress.streakFreezeEnabled && (
+                  <span className="text-[11px]" aria-label="Gel de série actif">
+                    ❄️
+                  </span>
+                )}
+              </span>
+              <span className="inline-flex items-center gap-1 text-emerald-700 whitespace-nowrap dark:text-emerald-400">
+                <Zap className="h-3.5 w-3.5 fill-emerald-600 text-emerald-600 shrink-0 dark:fill-emerald-400 dark:text-emerald-400" />
+                {store.progress.xp}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -692,6 +707,18 @@ export default function App() {
                 dueFlashcardsCount={store.dueFlashcardsCount}
                 cloudSync={store.cloudSync}
                 updater={updater}
+                dashboardData={{
+                  rank,
+                  dailyPct,
+                  weeklySummary,
+                  totalWordsCount,
+                  masteredCharsCount,
+                  totalCharsCount: ALL_CHARACTERS.length,
+                }}
+                initialSubTab={targetSettingsSubTab}
+                onConsumeInitialSubTab={() => setTargetSettingsSubTab(null)}
+                onOpenKanaKanji={() => setActiveTab('kana-kanji')}
+                onOpenFlashcards={() => setActiveTab('flashcards')}
                 onCreateNewSyncKey={store.createNewSyncKey}
                 onConnectWithSyncKey={store.connectWithSyncKey}
                 onDisconnectSync={store.disconnectSync}
