@@ -833,66 +833,6 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
           </button>
         </div>
 
-        {/* Feedback Banner & Continuer Button (always visible right above the question) */}
-        {feedback && (
-          <div
-            role="status"
-            className={`mt-4 flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 ${
-              feedback.status === 'correct'
-                ? 'border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/50'
-                : feedback.status === 'skipped'
-                  ? 'border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80'
-                  : 'border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50'
-            }`}
-          >
-            <div className="flex items-start gap-3 min-w-0">
-              {feedback.status === 'correct' ? (
-                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <AlertCircle
-                  className={`mt-0.5 h-6 w-6 shrink-0 ${
-                    feedback.status === 'skipped'
-                      ? 'text-slate-600 dark:text-slate-300'
-                      : 'text-rose-600 dark:text-rose-400'
-                  }`}
-                />
-              )}
-              <div className="min-w-0">
-                <div
-                  className={`font-display text-base font-bold ${
-                    feedback.status === 'correct'
-                      ? 'text-emerald-900 dark:text-emerald-200'
-                      : feedback.status === 'skipped'
-                        ? 'text-slate-900 dark:text-slate-100'
-                        : 'text-rose-900 dark:text-rose-200'
-                  }`}
-                >
-                  {feedback.title}
-                </div>
-                {feedback.detail && (
-                  <div className="mt-0.5 font-jp text-sm text-slate-700 dark:text-slate-300">
-                    {feedback.detail}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleContinue}
-              className={`min-h-[46px] w-full rounded-xl px-7 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 sm:w-auto ${
-                feedback.status === 'correct'
-                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                  : feedback.status === 'skipped'
-                    ? 'bg-slate-800 text-white hover:bg-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white'
-                    : 'bg-rose-600 text-white hover:bg-rose-700'
-              }`}
-            >
-              Continuer
-            </button>
-          </div>
-        )}
-
         {/* Exercise stage card */}
         <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 sm:mt-5 sm:p-7 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between gap-3 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -1016,6 +956,8 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                       'border-emerald-600 bg-emerald-50 text-emerald-950 font-semibold ring-2 ring-emerald-200 dark:border-emerald-500 dark:bg-emerald-950/50 dark:text-emerald-100 dark:ring-emerald-900';
                   }
 
+                  const isWrongSelected = Boolean(feedback && isSelected && !isAnswer);
+
                   return (
                     <button
                       key={option}
@@ -1030,8 +972,29 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/20 font-mono text-xs font-semibold">
                         {idx + 1}
                       </span>
-                      <span className="min-w-0 flex-1 leading-snug">
-                        {option}
+                      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 leading-snug">
+                        <span
+                          className={
+                            isWrongSelected
+                              ? 'line-through decoration-2 text-rose-700 dark:text-rose-300'
+                              : undefined
+                          }
+                        >
+                          {option}
+                        </span>
+                        {isWrongSelected && (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="text-slate-400 dark:text-slate-500"
+                            >
+                              →
+                            </span>
+                            <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                              {current.targetAnswer}
+                            </span>
+                          </>
+                        )}
                       </span>
                     </button>
                   );
@@ -1107,36 +1070,59 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                 </div>
 
                 <div className="relative mt-2">
-                  <input
-                    ref={inputRef}
-                    id="writing-input"
-                    type="text"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    disabled={Boolean(feedback)}
-                    value={typedAnswer}
-                    onChange={(e) => handleTypingChange(e.target.value)}
-                    onBlur={handleTypingBlur}
-                    placeholder={
-                      isJapanese && autoRomajiToKana
-                        ? `Tapez en rōmaji (converti automatiquement en ${targetScriptLabel.toLowerCase()}) ou utilisez le clavier…`
-                        : `Tapez en ${langOption.label.toLowerCase()}…`
-                    }
-                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 pr-14 font-jp text-lg font-medium text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 focus:outline-none disabled:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500 dark:focus:ring-emerald-900/40 dark:disabled:bg-slate-900"
-                  />
-                  {typedAnswer.length > 0 && !feedback && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTypedAnswer((prev) => prev.slice(0, -1));
-                        inputRef.current?.focus();
-                      }}
-                      aria-label="Effacer le dernier caractère"
-                      className="absolute top-1/2 right-2.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
-                    >
-                      <Delete className="h-4 w-4" />
-                    </button>
+                  {feedback?.status === 'wrong' ? (
+                    <div className="flex min-h-[54px] w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-rose-300 bg-white px-4 py-3 font-jp text-lg dark:border-rose-700/80 dark:bg-slate-900">
+                      <span className="line-through decoration-2 text-rose-600 dark:text-rose-400">
+                        {typedAnswer.trim() || 'Aucune réponse'}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="font-sans text-base text-slate-400 dark:text-slate-500"
+                      >
+                        →
+                      </span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        {current.targetAnswer}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <input
+                        ref={inputRef}
+                        id="writing-input"
+                        type="text"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        disabled={Boolean(feedback)}
+                        value={typedAnswer}
+                        onChange={(e) => handleTypingChange(e.target.value)}
+                        onBlur={handleTypingBlur}
+                        placeholder={
+                          isJapanese && autoRomajiToKana
+                            ? `Tapez en rōmaji (converti automatiquement en ${targetScriptLabel.toLowerCase()}) ou utilisez le clavier…`
+                            : `Tapez en ${langOption.label.toLowerCase()}…`
+                        }
+                        className={`w-full rounded-xl border px-4 py-3.5 pr-14 font-jp text-lg font-medium placeholder:font-sans placeholder:text-sm placeholder:text-slate-400 focus:outline-none dark:placeholder:text-slate-500 ${
+                          feedback?.status === 'correct'
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-500 dark:bg-emerald-950/50 dark:text-emerald-100'
+                            : 'border-slate-300 bg-white text-slate-900 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:ring-emerald-900/40 dark:disabled:bg-slate-900'
+                        }`}
+                      />
+                      {typedAnswer.length > 0 && !feedback && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTypedAnswer((prev) => prev.slice(0, -1));
+                            inputRef.current?.focus();
+                          }}
+                          aria-label="Effacer le dernier caractère"
+                          className="absolute top-1/2 right-2.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                        >
+                          <Delete className="h-4 w-4" />
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1268,8 +1254,35 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   )}
                 </div>
 
-                <div className="mt-1.5 flex min-h-[60px] flex-wrap items-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/40 p-2.5 sm:mt-2 sm:min-h-[72px] sm:p-3.5 dark:border-slate-700 dark:bg-slate-800/40">
-                  {selectedTokenIndices.length === 0 ? (
+                <div
+                  className={`mt-1.5 flex min-h-[60px] flex-wrap items-center gap-2 rounded-xl border-2 p-2.5 sm:mt-2 sm:min-h-[72px] sm:p-3.5 ${
+                    feedback?.status === 'wrong'
+                      ? 'border-solid border-rose-300 bg-white dark:border-rose-700/80 dark:bg-slate-900'
+                      : 'border-dashed border-slate-200 bg-slate-50/40 dark:border-slate-700 dark:bg-slate-800/40'
+                  }`}
+                >
+                  {feedback?.status === 'wrong' ? (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-jp text-base sm:text-lg">
+                      <span className="line-through decoration-2 text-rose-600 dark:text-rose-400">
+                        {selectedTokenIndices.length > 0
+                          ? selectedTokenIndices
+                              .map((idx) => current.sentenceTokens?.[idx] ?? '')
+                              .join(' ')
+                          : 'Aucune réponse'}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="font-sans text-sm text-slate-400 dark:text-slate-500"
+                      >
+                        →
+                      </span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        {current.correctTokenOrder && current.correctTokenOrder.length > 0
+                          ? current.correctTokenOrder.join(' ')
+                          : current.targetAnswer}
+                      </span>
+                    </div>
+                  ) : selectedTokenIndices.length === 0 ? (
                     <span className="text-sm text-slate-400 dark:text-slate-500">
                       Cliquez sur les mots japonais ci-dessous dans l’ordre…
                     </span>
@@ -1463,17 +1476,38 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   >
                     Écrivez ce que vous entendez ({targetScriptLabel})
                   </label>
-                  <input
-                    id="listening-dictation"
-                    type="text"
-                    autoComplete="off"
-                    disabled={Boolean(feedback)}
-                    value={typedAnswer}
-                    onChange={(e) => handleTypingChange(e.target.value)}
-                    onBlur={handleTypingBlur}
-                    placeholder="Tapez en rōmaji (converti en kana) ou en japonais…"
-                    className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-jp text-base font-medium text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:focus:ring-sky-900/40"
-                  />
+                  {feedback?.status === 'wrong' ? (
+                    <div className="mt-2 flex min-h-[50px] w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-rose-300 bg-white px-4 py-3 font-jp text-base dark:border-rose-700/80 dark:bg-slate-900">
+                      <span className="line-through decoration-2 text-rose-600 dark:text-rose-400">
+                        {typedAnswer.trim() || 'Aucune réponse'}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="font-sans text-sm text-slate-400 dark:text-slate-500"
+                      >
+                        →
+                      </span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        {current.targetAnswer}
+                      </span>
+                    </div>
+                  ) : (
+                    <input
+                      id="listening-dictation"
+                      type="text"
+                      autoComplete="off"
+                      disabled={Boolean(feedback)}
+                      value={typedAnswer}
+                      onChange={(e) => handleTypingChange(e.target.value)}
+                      onBlur={handleTypingBlur}
+                      placeholder="Tapez en rōmaji (converti en kana) ou en japonais…"
+                      className={`mt-2 w-full rounded-xl border px-4 py-3 font-jp text-base font-medium placeholder:font-sans placeholder:text-slate-400 focus:outline-none dark:placeholder:text-slate-500 ${
+                        feedback?.status === 'correct'
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-500 dark:bg-emerald-950/50 dark:text-emerald-100'
+                          : 'border-slate-300 bg-white text-slate-900 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-sky-500 dark:focus:ring-sky-900/40'
+                      }`}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-2 sm:gap-3">
@@ -1500,6 +1534,8 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         'border-sky-600 bg-sky-50 text-sky-950 font-semibold ring-2 ring-sky-200 dark:border-sky-500 dark:bg-sky-950/50 dark:text-sky-100 dark:ring-sky-900';
                     }
 
+                    const isWrongSelected = Boolean(feedback && isSelected && !isAnswer);
+
                     return (
                       <button
                         key={option}
@@ -1514,8 +1550,29 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/20 font-mono text-xs font-semibold">
                           {idx + 1}
                         </span>
-                        <span className="min-w-0 flex-1 leading-snug">
-                          {option}
+                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 leading-snug">
+                          <span
+                            className={
+                              isWrongSelected
+                                ? 'line-through decoration-2 text-rose-700 dark:text-rose-300'
+                                : undefined
+                            }
+                          >
+                            {option}
+                          </span>
+                          {isWrongSelected && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="font-sans text-slate-400 dark:text-slate-500"
+                              >
+                                →
+                              </span>
+                              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                                {current.targetAnswer}
+                              </span>
+                            </>
+                          )}
                         </span>
                       </button>
                     );
@@ -1606,16 +1663,45 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   </p>
                 )}
 
-                {spokenTranscript && (
-                  <div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center dark:border-slate-700 dark:bg-slate-800/70">
+                {(spokenTranscript || feedback?.status === 'wrong') && (
+                  <div
+                    className={`w-full rounded-xl border px-4 py-3 text-center ${
+                      feedback?.status === 'wrong'
+                        ? 'border-rose-300 bg-white dark:border-rose-700/80 dark:bg-slate-900'
+                        : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70'
+                    }`}
+                  >
                     <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Vous avez dit :
                     </div>
-                    <div className="mt-1 font-jp text-base font-semibold text-slate-900 dark:text-slate-100">
-                      « {spokenTranscript} »
-                    </div>
+                    {feedback?.status === 'wrong' ? (
+                      <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-jp text-base">
+                        <span className="line-through decoration-2 text-rose-600 dark:text-rose-400">
+                          {spokenTranscript ? `« ${spokenTranscript} »` : 'Aucune réponse'}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="font-sans text-sm text-slate-400 dark:text-slate-500"
+                        >
+                          →
+                        </span>
+                        <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                          {current.targetAnswer}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="mt-1 font-jp text-base font-semibold text-slate-900 dark:text-slate-100">
+                        « {spokenTranscript} »
+                      </div>
+                    )}
                     {spokenSimilarity !== null && (
-                      <div className="mt-1 font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                      <div
+                        className={`mt-1 font-mono text-xs font-semibold tabular-nums ${
+                          feedback?.status === 'wrong'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
                         Correspondance : {spokenSimilarity}%
                       </div>
                     )}
@@ -1717,31 +1803,89 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
         </div>
       </div>
 
-      {/* Bottom Action Bar — sticky so Passer / Vérifier stay visible without scrolling */}
-      {!feedback && (
-        <div className="sticky bottom-0 z-20 mt-3 pt-1">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-md sm:p-4 dark:border-slate-800 dark:bg-slate-900/95">
-            <button
-              type="button"
-              onClick={() => submitResult(false)}
-              className="min-h-[44px] rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
-            >
-              Passer
-            </button>
-
-            {current.type !== 'pairs' && (
+      {/* Bottom Action Bar — sticky so Passer / Vérifier and Bonne/Mauvaise réponse + Continuer stay visible without scrolling */}
+      <div className="sticky bottom-0 z-20 mt-3 pt-1">
+        <div
+          role={feedback ? 'status' : undefined}
+          className={`flex items-center justify-between gap-3 rounded-2xl border p-3 shadow-sm backdrop-blur-md transition-colors sm:p-4 ${
+            !feedback
+              ? 'border-slate-200 bg-white/95 dark:border-slate-800 dark:bg-slate-900/95'
+              : feedback.status === 'correct'
+                ? 'border-emerald-300 bg-emerald-50/95 dark:border-emerald-800 dark:bg-emerald-950/95'
+                : feedback.status === 'skipped'
+                  ? 'border-slate-300 bg-slate-100/95 dark:border-slate-700 dark:bg-slate-800/95'
+                  : 'border-rose-300 bg-rose-50/95 dark:border-rose-800 dark:bg-rose-950/95'
+          }`}
+        >
+          {!feedback ? (
+            <>
               <button
                 type="button"
-                disabled={!canCheck}
-                onClick={handleCheck}
-                className="min-h-[44px] rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 sm:min-h-[48px] sm:px-7 sm:py-3 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 whitespace-nowrap shrink-0"
+                onClick={() => submitResult(false)}
+                className="min-h-[44px] rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
               >
-                Vérifier
+                Passer
               </button>
-            )}
-          </div>
+
+              {current.type !== 'pairs' && (
+                <button
+                  type="button"
+                  disabled={!canCheck}
+                  onClick={handleCheck}
+                  className="min-h-[44px] rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 sm:min-h-[48px] sm:px-7 sm:py-3 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 whitespace-nowrap shrink-0"
+                >
+                  Vérifier
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                {feedback.status === 'correct' ? (
+                  <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <AlertCircle
+                    className={`h-5 w-5 shrink-0 ${
+                      feedback.status === 'skipped'
+                        ? 'text-slate-600 dark:text-slate-300'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  />
+                )}
+                <span
+                  className={`font-display text-sm font-bold sm:text-base whitespace-nowrap ${
+                    feedback.status === 'correct'
+                      ? 'text-emerald-900 dark:text-emerald-200'
+                      : feedback.status === 'skipped'
+                        ? 'text-slate-900 dark:text-slate-100'
+                        : 'text-rose-900 dark:text-rose-200'
+                  }`}
+                >
+                  {feedback.status === 'correct'
+                    ? 'Bonne réponse'
+                    : feedback.status === 'skipped'
+                      ? 'Question passée'
+                      : 'Mauvaise réponse'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleContinue}
+                className={`min-h-[44px] rounded-xl px-6 py-2.5 text-sm font-semibold transition-colors sm:min-h-[48px] sm:px-7 sm:py-3 whitespace-nowrap shrink-0 ${
+                  feedback.status === 'correct'
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : feedback.status === 'skipped'
+                      ? 'bg-slate-800 text-white hover:bg-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white'
+                      : 'bg-rose-600 text-white hover:bg-rose-700'
+                }`}
+              >
+                Continuer
+              </button>
+            </>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 };
