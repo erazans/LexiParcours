@@ -82,6 +82,16 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-android-${{ hashFiles('package.json', 'scripts/patch-capacitor-android.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-android-
+
       - name: Install dependencies
         run: |
           rm -f package-lock.json
@@ -117,7 +127,19 @@ jobs:
 
       - name: Compile Android APK
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: |
+          for attempt in 1 2 3; do
+            echo "Gradle assembleDebug attempt ${attempt}/3..."
+            if ./gradlew assembleDebug --no-daemon --max-workers=2; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 20))
+              echo "Gradle build failed (possible Maven rate-limit 429). Retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
+          done
+          exit 1
 
       - name: Rename Android APK
         run: |

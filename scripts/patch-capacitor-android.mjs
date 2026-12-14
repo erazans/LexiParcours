@@ -299,6 +299,40 @@ if (fs.existsSync(appGradlePath)) {
   console.log(`Synced android/app/build.gradle -> versionName="${appVersion}", versionCode=${versionCode} + deterministic debug.keystore`);
 }
 
+// 0a. Prepend Google's official Maven Central mirror before mavenCentral() to avoid HTTP 429 rate limits on CI runners
+const mavenMirrorSnippet = `maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }`;
+for (const gradleFileName of ['build.gradle', 'settings.gradle', 'app/build.gradle']) {
+  const gradleFilePath = path.join(androidRoot, gradleFileName);
+  if (fs.existsSync(gradleFilePath)) {
+    let content = fs.readFileSync(gradleFilePath, 'utf8');
+    if (content.includes('mavenCentral()') && !content.includes('maven-central.storage-download.googleapis.com')) {
+      content = content.replace(
+        /([ \t]*)mavenCentral\(\)/g,
+        `$1${mavenMirrorSnippet}\n$1mavenCentral()`,
+      );
+      fs.writeFileSync(gradleFilePath, content, 'utf8');
+      console.log(`Patched android/${gradleFileName} with Google Maven Central mirror`);
+    }
+  }
+}
+
+const gradlePropsPath = path.join(androidRoot, 'gradle.properties');
+if (fs.existsSync(gradlePropsPath)) {
+  let props = fs.readFileSync(gradlePropsPath, 'utf8');
+  const additions = [];
+  if (!props.includes('org.gradle.internal.http.connectionTimeout')) {
+    additions.push('systemProp.org.gradle.internal.http.connectionTimeout=60000');
+  }
+  if (!props.includes('org.gradle.internal.http.socketTimeout')) {
+    additions.push('systemProp.org.gradle.internal.http.socketTimeout=60000');
+  }
+  if (additions.length > 0) {
+    props = `${props.trimEnd()}\n${additions.join('\n')}\n`;
+    fs.writeFileSync(gradlePropsPath, props, 'utf8');
+    console.log('Patched android/gradle.properties with resilient HTTP timeouts');
+  }
+}
+
 // 0b. Replace default Capacitor launcher icons with the LexiParcours Windows app icon
 applyLauncherIcons(path.join(androidRoot, 'app/src/main/res'));
 
