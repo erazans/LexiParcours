@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   ChevronDown,
   Download,
@@ -8,6 +9,7 @@ import {
   FileUp,
   FolderPlus,
   Image as ImageIcon,
+  Languages,
   Layers,
   Link2,
   Loader2,
@@ -42,6 +44,8 @@ import {exportTextFile, sanitizeExportFilename} from '../utils/fileExport';
 import {extractVocabularyFromPdf} from '../utils/pdfImport';
 import {speakText} from '../utils/speech';
 import {JapaneseSentenceDisplay} from './JapaneseTermDisplay';
+import {DictionaryView} from './DictionaryView';
+import {TranslatorView} from './TranslatorView';
 
 interface ListsManagerViewProps {
   lists: VocabList[];
@@ -224,9 +228,9 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
   onGoToLearn,
   onGoToFlashcards,
 }) => {
-  const [mode, setMode] = useState<'manage' | 'import' | 'groups'>(
-    initialImportOpen ? 'import' : 'manage',
-  );
+  const [mode, setMode] = useState<
+    'manage' | 'import' | 'groups' | 'dictionary' | 'translate'
+  >(initialImportOpen ? 'import' : 'manage');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [grammaticalFilter, setGrammaticalFilter] =
@@ -587,42 +591,71 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
             </h1>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 shrink-0 dark:bg-slate-800">
-            <button
-              type="button"
-              onClick={() => setMode('manage')}
-              className={`min-h-[40px] rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'manage'
-                  ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-              }`}
-            >
-              Mes listes
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('groups')}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'groups'
-                  ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-              }`}
-            >
-              <FolderPlus className="h-3.5 w-3.5 shrink-0" />
-              <span>Groupes</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('import')}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'import'
-                  ? 'bg-emerald-600 text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-              }`}
-            >
-              <Upload className="h-3.5 w-3.5 shrink-0" />
-              <span>Importer</span>
-            </button>
+          <div className="flex flex-col gap-2 shrink-0">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setMode('manage')}
+                className={`min-h-[40px] rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'manage'
+                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                Mes listes
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('groups')}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'groups'
+                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <FolderPlus className="h-3.5 w-3.5 shrink-0" />
+                <span>Groupes</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('import')}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'import'
+                    ? 'bg-emerald-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <Upload className="h-3.5 w-3.5 shrink-0" />
+                <span>Importer</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setMode('dictionary')}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'dictionary'
+                    ? 'bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <span>Dictionnaire</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('translate')}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'translate'
+                    ? 'bg-white text-sky-700 shadow-2xs dark:bg-slate-900 dark:text-sky-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <Languages className="h-3.5 w-3.5 shrink-0" />
+                <span>Traduire</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -643,7 +676,15 @@ export const ListsManagerView: React.FC<ListsManagerViewProps> = ({
         )}
       </section>
 
-      {mode === 'import' ? (
+      {mode === 'dictionary' ? (
+        <DictionaryView
+          lists={lists}
+          activeList={activeList}
+          onAddWord={onAddWord}
+        />
+      ) : mode === 'translate' ? (
+        <TranslatorView />
+      ) : mode === 'import' ? (
         /* === IMPORT VIEW (PDF Table + CSV / TXT / JSON) === */
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
           <div>

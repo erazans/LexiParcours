@@ -460,10 +460,23 @@ function makeExercise(
     : 'hiragana';
 
   if (type === 'pairs') {
-    // Select 4 distinct words including `word`
-    const otherWords = shuffle(
-      pool.filter((w) => w.id !== word.id),
-    ).slice(0, 3);
+    // Select up to 4 distinct words (no duplicate Japanese display or French translation)
+    const seenJp = new Set<string>([
+      normalizeJapaneseCompact(progWord.displayTerm),
+    ]);
+    const seenTr = new Set<string>([normalizeText(word.translation)]);
+    const otherWords: VocabWord[] = [];
+    for (const candidate of shuffle(pool)) {
+      if (candidate.id === word.id) continue;
+      const candDisplay = getProgressiveWordTerm(candidate, progOpts).displayTerm;
+      const jpKey = normalizeJapaneseCompact(candDisplay);
+      const trKey = normalizeText(candidate.translation);
+      if (seenJp.has(jpKey) || seenTr.has(trKey)) continue;
+      seenJp.add(jpKey);
+      seenTr.add(trKey);
+      otherWords.push(candidate);
+      if (otherWords.length >= 3) break;
+    }
     const pairWords = shuffle([word, ...otherWords]);
     const pairs: PairItem[] = pairWords.map((w) => {
       const pw = getProgressiveWordTerm(w, progOpts);

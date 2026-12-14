@@ -6,6 +6,7 @@ let activeAudioEl: HTMLAudioElement | null = null;
 let activeUtteranceRef: SpeechSynthesisUtterance | null = null;
 let cachedVoices: SpeechSynthesisVoice[] = [];
 const audioBlobCache = new Map<string, string>();
+const MAX_AUDIO_BLOB_CACHE = 80;
 let speakSequenceId = 0;
 let activeNativeCallbacks: {
   seqId: number;
@@ -269,10 +270,16 @@ async function fetchServerTtsUrl(
   const shortLang = lang.split('-')[0].toLowerCase();
   const key = `${shortLang}:${text}`;
   const existing = audioBlobCache.get(key);
-  if (existing) return existing;
+  if (existing) {
+    // Refresh LRU position
+    audioBlobCache.delete(key);
+    audioBlobCache.set(key, existing);
+    return existing;
+  }
 
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 5000);
+  const timeoutMs = text.length > 180 ? 9000 : 5000;
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(
       `/api/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(shortLang)}`,
@@ -286,6 +293,20 @@ async function fetchServerTtsUrl(
     const blob = await res.blob();
     if (blob.size < 200) return null;
     const url = URL.createObjectURL(blob);
+    if (audioBlobCache.size >= MAX_AUDIO_BLOB_CACHE) {
+      const oldestKey = audioBlobCache.keys().next().value;
+      if (oldestKey) {
+        const oldestUrl = audioBlobCache.get(oldestKey);
+        audioBlobCache.delete(oldestKey);
+        if (oldestUrl) {
+          try {
+            URL.revokeObjectURL(oldestUrl);
+          } catch {
+            // Ignore revoke error
+          }
+        }
+      }
+    }
     audioBlobCache.set(key, url);
     return url;
   } catch {

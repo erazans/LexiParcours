@@ -186,8 +186,16 @@ const EXACT_TERM_SENTENCES: Record<string, SentenceCandidate[]> = {
     {tokens: ['たんじょうび', 'は', 'じゅう', 'がつ', 'です'], translation: 'Mon anniversaire est en octobre'},
   ],
   '〜にち': [
-    {tokens: ['にほん', 'に', 'とおか', 'にち', 'います'], translation: 'Je reste dix jours au Japon'},
+    {tokens: ['にほん', 'に', 'じゅうご', 'にち', 'います'], translation: 'Je reste quinze jours au Japon'},
     {tokens: ['ごがつ', 'じゅうご', 'にち', 'に', 'かえります'], translation: 'Je rentre le 15 mai'},
+  ],
+  'て': [
+    {tokens: ['ごはん', 'の', 'まえ', 'に', 'て', 'を', 'あらいます'], translation: 'Je me lave les mains avant le repas'},
+    {tokens: ['しつもん', 'が', 'あります', 'から', 'て', 'を', 'あげます'], translation: 'Comme j’ai une question, je lève la main'},
+  ],
+  'かさ': [
+    {tokens: ['あめ', 'です', 'から', 'かさ', 'を', 'もって', 'いきます'], translation: 'Comme il pleut, j’emporte un parapluie'},
+    {tokens: ['ともだち', 'に', 'かさ', 'を', 'かします'], translation: 'Je prête un parapluie à un ami'},
   ],
   '〜が、〜': [
     {tokens: ['にほんご', 'は', 'むずかしい', 'です', 'が', 'おもしろい', 'です'], translation: 'Le japonais est difficile, mais intéressant'},
@@ -991,14 +999,52 @@ export function buildContextualJapaneseSentence(
       ];
     }
   } else if (category === 'Couleurs') {
+    const isIAdj = term.endsWith('い');
     candidates = [
       {
-        tokens: ['これ', 'は', term, 'かばん', 'です'],
+        tokens: isIAdj
+          ? ['これ', 'は', term, 'かばん', 'です']
+          : ['これ', 'は', term, 'の', 'かばん', 'です'],
         translation: `Ceci est un sac : ${label}`,
       },
       {
         tokens: ['あの', 'くるま', 'は', term, 'です'],
         translation: `Cette voiture-là est : ${label}`,
+      },
+    ];
+  } else if (category === 'Météo') {
+    if (term.endsWith('い')) {
+      candidates = [
+        {
+          tokens: ['きょう', 'は', 'とても', term, 'です'],
+          translation: `Aujourd’hui, il fait très : ${label}`,
+        },
+        {
+          tokens: ['そと', 'は', 'すこし', term, 'です'],
+          translation: `Dehors, il fait un peu : ${label}`,
+        },
+      ];
+    } else {
+      candidates = [
+        {
+          tokens: ['きょう', 'は', term, 'です'],
+          translation: `Aujourd’hui, le temps est : ${label}`,
+        },
+        {
+          tokens: ['あした', 'は', term, 'でしょう'],
+          translation: `Demain, il y aura probablement : ${label}`,
+        },
+      ];
+    }
+  } else if (category === 'Corps') {
+    candidates = [
+      {
+        tokens: ['わたし', 'は', term, 'が', 'いたい', 'です'],
+        translation: `J’ai mal à : ${label}`,
+      },
+      {
+        tokens: ['これ', 'は', 'わたし', 'の', term, 'です'],
+        translation: `Ceci est mon/ma : ${label}`,
       },
     ];
   } else if (category === 'Nombres') {
@@ -1043,9 +1089,7 @@ export function buildContextualJapaneseSentence(
     category === 'Maison' ||
     category === 'Quotidien' ||
     category === 'Achats' ||
-    category === 'Voyage' ||
-    category === 'Météo' ||
-    category === 'Corps'
+    category === 'Voyage'
   ) {
     if (READABLE_TERMS.has(term)) {
       candidates = [

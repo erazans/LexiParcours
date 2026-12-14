@@ -1224,7 +1224,7 @@ public class MainActivity extends BridgeActivity {
                             100,
                             readyApk.length(),
                             readyApk.length(),
-                            "Si Android affiche « Application non installée (conflit) », sauvegardez votre progression, désinstallez cette ancienne version une seule fois puis installez la v1.1.1 (les futures mises à jour utiliseront désormais une signature fixe).");
+                            "Si Android affiche « Application non installée (conflit) », sauvegardez votre progression, désinstallez cette ancienne version une seule fois puis installez la nouvelle version (les futures mises à jour utiliseront désormais une signature fixe).");
                 }
             } catch (Exception ex) {
                 emitUpdateEvent("error", 0, 0, 0, "Impossible d'ouvrir l'installateur Android : " + ex.getMessage());

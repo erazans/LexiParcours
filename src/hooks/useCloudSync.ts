@@ -71,6 +71,7 @@ interface EncryptedProfilePayload {
   dailyXp: number;
   dailyGoalXp: number;
   streakDays: number;
+  streakFreezeEnabled: boolean;
   lastStudyDate: string;
   theme: string;
   soundEffectsEnabled: boolean;
@@ -103,9 +104,15 @@ function listSignature(list: VocabList): string {
     words: list.words.map((w) => ({
       id: w.id,
       term: w.term,
-      reading: w.reading,
-      romaji: w.romaji,
+      reading: w.reading ?? '',
+      romaji: w.romaji ?? '',
+      phonetic: w.phonetic ?? '',
       translation: w.translation,
+      exampleSentence: w.exampleSentence ?? '',
+      exampleTranslation: w.exampleTranslation ?? '',
+      category: w.category ?? '',
+      favorite: Boolean(w.favorite),
+      personalNote: w.personalNote ?? '',
       easeFactor: w.easeFactor,
       intervalDays: w.intervalDays,
       repetitions: w.repetitions,
@@ -134,6 +141,7 @@ function serializeProfileForEncryption(
     dailyXp: progress.dailyXp,
     dailyGoalXp: progress.dailyGoalXp,
     streakDays: progress.streakDays,
+    streakFreezeEnabled: Boolean(progress.streakFreezeEnabled),
     lastStudyDate: progress.lastStudyDate ?? '',
     theme: progress.theme,
     soundEffectsEnabled: progress.soundEffectsEnabled,
@@ -264,10 +272,17 @@ export function useCloudSync({
   const remoteGroupsCacheRef = useRef<Map<string, VocabListGroup>>(new Map());
   const syncTimerRef = useRef<number | null>(null);
   const isPushingRef = useRef(false);
+  const pendingPushRef = useRef(false);
+  const pendingForceAllRef = useRef(false);
 
   const pushChangesToVault = useCallback(async (forceAll = false) => {
     const creds = credsRef.current;
-    if (!creds || !readyForWritesRef.current || isPushingRef.current) return;
+    if (!creds || !readyForWritesRef.current) return;
+    if (isPushingRef.current) {
+      pendingPushRef.current = true;
+      if (forceAll) pendingForceAllRef.current = true;
+      return;
+    }
 
     const {
       lists: curLists,
@@ -400,20 +415,9 @@ export function useCloudSync({
         remoteListsCacheRef.current.set(item.safeId, item.list);
       }
 
-      // 2. Delete removed lists
+      // 2. Remove deleted list IDs from next revision map (subdocs deleted after vault update)
       for (const remoteId of listIdsToDelete) {
-        const listRef = doc(db, 'syncVaults', creds.vaultId, 'lists', remoteId);
-        try {
-          await deleteDoc(listRef);
-        } catch (err) {
-          if (isOfflineFirestoreError(err)) {
-            setStatus('offline');
-            return;
-          }
-        }
         delete nextListRevs[remoteId];
-        remoteListSigsRef.current.delete(remoteId);
-        remoteListsCacheRef.current.delete(remoteId);
       }
 
       // 3. Write modified groups
@@ -474,23 +478,13 @@ export function useCloudSync({
         remoteGroupsCacheRef.current.set(item.safeId, item.group);
       }
 
-      // 4. Delete removed groups
+      // 4. Remove deleted group IDs from next revision map (subdocs deleted after vault update)
       for (const remoteId of groupIdsToDelete) {
-        const groupRef = doc(db, 'syncVaults', creds.vaultId, 'groups', remoteId);
-        try {
-          await deleteDoc(groupRef);
-        } catch (err) {
-          if (isOfflineFirestoreError(err)) {
-            setStatus('offline');
-            return;
-          }
-        }
         delete nextGroupRevs[remoteId];
-        remoteGroupSigsRef.current.delete(remoteId);
-        remoteGroupsCacheRef.current.delete(remoteId);
       }
 
-      // 5. Update parent vault document with encrypted profile + revision maps
+      // 5. Update parent vault document FIRST with encrypted profile + updated revision maps
+      //    so Firestore rules can verify subcollection deletions only target unreferenced docs
       const encryptedProfile = await encryptJsonPayload(
         creds.aesKey,
         serializeProfileForEncryption(curProgress, curDeleted),
@@ -520,6 +514,35 @@ export function useCloudSync({
       remoteListRevsRef.current = nextListRevs;
       remoteGroupRevsRef.current = nextGroupRevs;
 
+      // 6. Now safely garbage-collect orphaned subcollection documents
+      for (const remoteId of listIdsToDelete) {
+        const listRef = doc(db, 'syncVaults', creds.vaultId, 'lists', remoteId);
+        try {
+          await deleteDoc(listRef);
+        } catch (err) {
+          if (isOfflineFirestoreError(err)) {
+            setStatus('offline');
+            return;
+          }
+        }
+        remoteListSigsRef.current.delete(remoteId);
+        remoteListsCacheRef.current.delete(remoteId);
+      }
+
+      for (const remoteId of groupIdsToDelete) {
+        const groupRef = doc(db, 'syncVaults', creds.vaultId, 'groups', remoteId);
+        try {
+          await deleteDoc(groupRef);
+        } catch (err) {
+          if (isOfflineFirestoreError(err)) {
+            setStatus('offline');
+            return;
+          }
+        }
+        remoteGroupSigsRef.current.delete(remoteId);
+        remoteGroupsCacheRef.current.delete(remoteId);
+      }
+
       setLastSyncedAt(Date.now());
       setStatus('synced');
       setErrorMessage(null);
@@ -532,6 +555,12 @@ export function useCloudSync({
       );
     } finally {
       isPushingRef.current = false;
+      if (pendingPushRef.current && credsRef.current && readyForWritesRef.current) {
+        const nextForce = pendingForceAllRef.current;
+        pendingPushRef.current = false;
+        pendingForceAllRef.current = false;
+        void pushChangesToVault(nextForce);
+      }
     }
   }, []);
 

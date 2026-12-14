@@ -30,6 +30,7 @@ import {
   FlashcardRating,
   getNextIntervalLabel,
   isWordDue,
+  rateFlashcard,
 } from '../utils/srs';
 import {
   JapaneseSentenceDisplay,
@@ -88,12 +89,15 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   const [swipeDeltaX, setSwipeDeltaX] = useState<number>(0);
   const [editingNoteCardId, setEditingNoteCardId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<string>('');
+  const [againQueueOrder, setAgainQueueOrder] = useState<Record<string, number>>({});
 
-  const fullFilteredDeck = useMemo(() => {
+  const baseFilteredDeck = useMemo(() => {
     if (!activeList) return [];
     const now = Date.now();
     if (filter === 'due') {
-      return activeList.words.filter((w) => isWordDue(w, now));
+      return activeList.words.filter(
+        (w) => isWordDue(w, now) || againQueueOrder[w.id] !== undefined,
+      );
     }
     if (filter === 'new') {
       return activeList.words.filter(
@@ -112,14 +116,25 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
       return activeList.words.filter((w) => w.mastery >= 75);
     }
     return activeList.words;
-  }, [activeList, filter]);
+  }, [activeList, filter, againQueueOrder]);
 
   const deck = useMemo(() => {
-    if (sessionCap > 0) {
-      return fullFilteredDeck.slice(0, sessionCap);
+    const capped =
+      sessionCap > 0
+        ? baseFilteredDeck.slice(0, sessionCap)
+        : baseFilteredDeck;
+    if (filter !== 'due') {
+      return capped;
     }
-    return fullFilteredDeck;
-  }, [fullFilteredDeck, sessionCap]);
+    return [...capped].sort((a, b) => {
+      const aOrder = againQueueOrder[a.id];
+      const bOrder = againQueueOrder[b.id];
+      if (aOrder === undefined && bOrder === undefined) return 0;
+      if (aOrder === undefined) return -1;
+      if (bOrder === undefined) return 1;
+      return aOrder - bOrder;
+    });
+  }, [baseFilteredDeck, sessionCap, filter, againQueueOrder]);
 
   const currentCard = deck[cardIndex] ?? deck[0] ?? null;
 
@@ -145,6 +160,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
     setFlipped(false);
     setShowContextHint(false);
     setSwipeDeltaX(0);
+    setAgainQueueOrder({});
   }, [filter, sessionCap, activeList?.id]);
 
   const handleSpeak = useCallback(
@@ -174,6 +190,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
     (rating: FlashcardRating) => {
       if (!currentCard || !activeList) return;
       playFeedbackSound(rating === 'again' ? 'wrong' : 'correct', soundEnabled);
+      const nextCardState = rateFlashcard(currentCard, rating);
       onRateCard(
         currentCard.sourceListId ?? activeList.id,
         currentCard.id,
@@ -183,10 +200,40 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
       setFlipped(false);
       setShowContextHint(false);
 
-      if (filter !== 'due') {
+      if (filter === 'due') {
+        if (rating === 'again') {
+          setAgainQueueOrder((prev) => ({
+            ...prev,
+            [currentCard.id]: Date.now(),
+          }));
+          // Card moves to the back of the sorted due deck, so keeping index 0 shows the next card cleanly
+          setCardIndex((prev) => (prev < deck.length ? prev : 0));
+        } else {
+          setAgainQueueOrder((prev) => {
+            if (prev[currentCard.id] === undefined) return prev;
+            const copy = {...prev};
+            delete copy[currentCard.id];
+            return copy;
+          });
+          // Card leaves the due deck; keep same index (clamped) so the next card is not skipped
+          const nextLen = Math.max(0, deck.length - 1);
+          setCardIndex((prev) => (prev < nextLen ? prev : 0));
+        }
+        return;
+      }
+
+      const staysInFilter =
+        filter === 'all' ||
+        filter === 'favorites' ||
+        (filter === 'hard' &&
+          (nextCardState.mastery < 50 || nextCardState.wrongCount > 0)) ||
+        (filter === 'mastered' && nextCardState.mastery >= 75);
+
+      if (staysInFilter) {
         setCardIndex((prev) => (prev + 1 < deck.length ? prev + 1 : 0));
       } else {
-        setCardIndex(0);
+        const nextLen = Math.max(0, deck.length - 1);
+        setCardIndex((prev) => (prev < nextLen ? prev : 0));
       }
     },
     [currentCard, activeList, soundEnabled, onRateCard, filter, deck.length],
@@ -643,9 +690,6 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
             }}
             role="button"
             tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') setFlipped((f) => !f);
-            }}
             aria-label={
               flipped
                 ? 'Verso de la carte mémo, cliquez pour revenir au recto'

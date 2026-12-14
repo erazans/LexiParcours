@@ -84,7 +84,13 @@ export const QrSyncPanel: React.FC<QrSyncPanelProps> = ({
     };
   }, [cloudSync.syncKey]);
 
+  const mountedRef = useRef(true);
+  const scanSessionRef = useRef(0);
+  const decodingRef = useRef(false);
+
   const stopCameraScanner = useCallback(() => {
+    scanSessionRef.current += 1;
+    decodingRef.current = false;
     if (scanTimerRef.current !== null) {
       window.clearInterval(scanTimerRef.current);
       scanTimerRef.current = null;
@@ -96,33 +102,45 @@ export const QrSyncPanel: React.FC<QrSyncPanelProps> = ({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setScannerOpen(false);
+    if (mountedRef.current) {
+      setScannerOpen(false);
+    }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       stopCameraScanner();
     };
   }, [stopCameraScanner]);
 
   const handleDecodedQrText = useCallback(
     async (decodedText: string) => {
-      const parsed = parseSecretSyncKey(decodedText);
-      if (!parsed) {
-        setLocalError(
-          'Ce QR Code ne correspond pas à une clé de synchronisation LexiParcours.',
-        );
-        return false;
+      if (decodingRef.current) return false;
+      decodingRef.current = true;
+      try {
+        const parsed = parseSecretSyncKey(decodedText);
+        if (!parsed) {
+          if (mountedRef.current) {
+            setLocalError(
+              'Ce QR Code ne correspond pas à une clé de synchronisation LexiParcours.',
+            );
+          }
+          return false;
+        }
+        stopCameraScanner();
+        if (mountedRef.current) setLocalError(null);
+        const ok = await onConnectWithSyncKey(parsed);
+        if (ok && mountedRef.current) {
+          setShowConnectForm(false);
+          setManualKeyInput('');
+          setLocalSuccess('Appareil associé avec succès. Synchronisation en cours…');
+        }
+        return ok;
+      } finally {
+        decodingRef.current = false;
       }
-      stopCameraScanner();
-      setLocalError(null);
-      const ok = await onConnectWithSyncKey(parsed);
-      if (ok) {
-        setShowConnectForm(false);
-        setManualKeyInput('');
-        setLocalSuccess('Appareil associé avec succès. Synchronisation en cours…');
-      }
-      return ok;
     },
     [onConnectWithSyncKey, stopCameraScanner],
   );
@@ -143,6 +161,8 @@ export const QrSyncPanel: React.FC<QrSyncPanelProps> = ({
       return;
     }
 
+    stopCameraScanner();
+    const sessionId = ++scanSessionRef.current;
     setScannerOpen(true);
 
     try {
@@ -159,13 +179,25 @@ export const QrSyncPanel: React.FC<QrSyncPanelProps> = ({
         });
       }
 
+      // If user closed the scanner or navigated away while getUserMedia was pending, release tracks immediately
+      if (!mountedRef.current || scanSessionRef.current !== sessionId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
 
+      if (!mountedRef.current || scanSessionRef.current !== sessionId) {
+        stopCameraScanner();
+        return;
+      }
+
       scanTimerRef.current = window.setInterval(() => {
+        if (decodingRef.current) return;
         const video = videoRef.current;
         const canvas = canvasRef.current;
         if (
@@ -201,9 +233,11 @@ export const QrSyncPanel: React.FC<QrSyncPanelProps> = ({
       }, 180);
     } catch {
       stopCameraScanner();
-      setScannerError(
-        'Accès à la caméra refusé ou indisponible. Vous pouvez scanner une capture d’écran du QR Code ou coller la clé.',
-      );
+      if (mountedRef.current) {
+        setScannerError(
+          'Accès à la caméra refusé ou indisponible. Vous pouvez scanner une capture d’écran du QR Code ou coller la clé.',
+        );
+      }
     }
   };
 

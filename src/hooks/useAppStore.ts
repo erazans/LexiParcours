@@ -1240,26 +1240,56 @@ export function useAppStore() {
   );
 
   const exportFullBackupJson = useCallback(() => {
+    let workbookLesson1: unknown = null;
+    let workbookAllSheets: unknown = null;
+    let translationHistory: unknown = null;
+    try {
+      const rawL1 = localStorage.getItem('lexiparcours_workbook_lesson1_v1');
+      if (rawL1) workbookLesson1 = JSON.parse(rawL1);
+    } catch {
+      // Ignore invalid local workbook state
+    }
+    try {
+      const rawAll = localStorage.getItem('lexiparcours_workbook_all_v1');
+      if (rawAll) workbookAllSheets = JSON.parse(rawAll);
+    } catch {
+      // Ignore invalid local workbook sheets
+    }
+    try {
+      const rawHist = localStorage.getItem('lexiparcours_translation_history_v1');
+      if (rawHist) translationHistory = JSON.parse(rawHist);
+    } catch {
+      // Ignore invalid translation history
+    }
+
     const payload = {
       app: 'LexiParcours',
-      version: '1.3.1',
+      version: '1.5.0',
       exportedAt: Date.now(),
       lists,
       listGroups,
+      deletedListIds,
       progress,
+      ...(workbookLesson1 ? {workbookLesson1} : {}),
+      ...(workbookAllSheets ? {workbookAllSheets} : {}),
+      ...(Array.isArray(translationHistory) ? {translationHistory} : {}),
     };
     return JSON.stringify(payload, null, 2);
-  }, [lists, listGroups, progress]);
+  }, [lists, listGroups, deletedListIds, progress]);
 
   const importFullBackupJson = useCallback(
     (rawJson: string): {ok: boolean; message: string} => {
       try {
         const parsed = JSON.parse(rawJson) as {
-          lists?: VocabList[];
-          listGroups?: VocabListGroup[];
+          lists?: unknown[];
+          listGroups?: unknown[];
+          deletedListIds?: unknown[];
           progress?: Partial<UserProgress>;
+          workbookLesson1?: unknown;
+          workbookAllSheets?: unknown;
+          translationHistory?: unknown;
         };
-        if (!parsed || typeof parsed !== 'object') {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           return {ok: false, message: 'Fichier JSON invalide.'};
         }
         if (!Array.isArray(parsed.lists) || parsed.lists.length === 0) {
@@ -1268,11 +1298,162 @@ export function useAppStore() {
             message: 'Le fichier de sauvegarde ne contient aucune liste valide.',
           };
         }
-        const migratedLists = migrateMergedLesson1(parsed.lists);
-        setLists(migratedLists);
-        if (Array.isArray(parsed.listGroups)) {
-          setListGroups(parsed.listGroups);
+
+        const now = Date.now();
+        const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+        };
+
+        const sanitizedLists: VocabList[] = [];
+        for (let li = 0; li < parsed.lists.length && li < 120; li++) {
+          const rawList = parsed.lists[li] as Record<string, unknown> | null;
+          if (!rawList || typeof rawList !== 'object' || !Array.isArray(rawList.words)) {
+            continue;
+          }
+          const rawWords = rawList.words as Array<Record<string, unknown> | null>;
+          const cleanWords: VocabWord[] = [];
+          for (let wi = 0; wi < rawWords.length && wi < 1000; wi++) {
+            const rw = rawWords[wi];
+            if (!rw || typeof rw !== 'object') continue;
+            const term = typeof rw.term === 'string' ? rw.term.trim().slice(0, 200) : '';
+            const translation =
+              typeof rw.translation === 'string' ? rw.translation.trim().slice(0, 300) : '';
+            if (!term || !translation) continue;
+            cleanWords.push({
+              id:
+                typeof rw.id === 'string' && rw.id.trim()
+                  ? rw.id.trim().slice(0, 128)
+                  : `w-${now}-${li}-${wi}`,
+              term,
+              reading:
+                typeof rw.reading === 'string' && rw.reading.trim()
+                  ? rw.reading.trim().slice(0, 200)
+                  : undefined,
+              romaji:
+                typeof rw.romaji === 'string' && rw.romaji.trim()
+                  ? rw.romaji.trim().slice(0, 200)
+                  : undefined,
+              phonetic:
+                typeof rw.phonetic === 'string' && rw.phonetic.trim()
+                  ? rw.phonetic.trim().slice(0, 200)
+                  : undefined,
+              translation,
+              exampleSentence:
+                typeof rw.exampleSentence === 'string' && rw.exampleSentence.trim()
+                  ? rw.exampleSentence.trim().slice(0, 400)
+                  : undefined,
+              exampleReading:
+                typeof rw.exampleReading === 'string' && rw.exampleReading.trim()
+                  ? rw.exampleReading.trim().slice(0, 400)
+                  : undefined,
+              exampleTokens: Array.isArray(rw.exampleTokens)
+                ? rw.exampleTokens
+                    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+                    .slice(0, 40)
+                : undefined,
+              exampleTranslation:
+                typeof rw.exampleTranslation === 'string' && rw.exampleTranslation.trim()
+                  ? rw.exampleTranslation.trim().slice(0, 400)
+                  : undefined,
+              category:
+                typeof rw.category === 'string' && rw.category.trim()
+                  ? rw.category.trim().slice(0, 80)
+                  : undefined,
+              favorite: Boolean(rw.favorite),
+              personalNote:
+                typeof rw.personalNote === 'string' && rw.personalNote.trim()
+                  ? rw.personalNote.trim().slice(0, 400)
+                  : undefined,
+              easeFactor: clampNum(rw.easeFactor, 1.3, 5.0, 2.5),
+              intervalDays: clampNum(rw.intervalDays, 0, 36500, 0),
+              repetitions: clampNum(rw.repetitions, 0, 100000, 0),
+              nextReviewAt: clampNum(rw.nextReviewAt, 0, 9999999999999, now),
+              correctCount: clampNum(rw.correctCount, 0, 1000000, 0),
+              wrongCount: clampNum(rw.wrongCount, 0, 1000000, 0),
+              mastery: clampNum(rw.mastery, 0, 100, 0),
+            });
+          }
+
+          if (cleanWords.length === 0) continue;
+          const listId =
+            typeof rawList.id === 'string' && rawList.id.trim()
+              ? rawList.id.trim().slice(0, 128)
+              : `list-${now}-${li}`;
+          const listName =
+            typeof rawList.name === 'string' && rawList.name.trim()
+              ? rawList.name.trim().slice(0, 160)
+              : `Liste ${li + 1}`;
+          sanitizedLists.push({
+            id: listId,
+            name: listName,
+            description:
+              typeof rawList.description === 'string'
+                ? rawList.description.slice(0, 500)
+                : '',
+            sourceLang:
+              typeof rawList.sourceLang === 'string' && rawList.sourceLang.trim()
+                ? rawList.sourceLang.trim().slice(0, 16)
+                : 'fr-FR',
+            targetLang:
+              typeof rawList.targetLang === 'string' && rawList.targetLang.trim()
+                ? rawList.targetLang.trim().slice(0, 16)
+                : 'ja-JP',
+            words: cleanWords,
+            createdAt: clampNum(rawList.createdAt, 0, 9999999999999, now),
+            updatedAt: clampNum(rawList.updatedAt, 0, 9999999999999, now),
+          });
         }
+
+        if (sanitizedLists.length === 0) {
+          return {
+            ok: false,
+            message: 'Aucune liste ou entrée de vocabulaire valide trouvée dans cette sauvegarde.',
+          };
+        }
+
+        const migratedLists = migrateMergedLesson1(sanitizedLists);
+        const restoredListIds = new Set(migratedLists.map((l) => l.id));
+        setLists(migratedLists);
+
+        if (Array.isArray(parsed.listGroups)) {
+          const validGroups: VocabListGroup[] = [];
+          for (const g of parsed.listGroups.slice(0, 50)) {
+            const rg = g as Record<string, unknown> | null;
+            if (!rg || typeof rg !== 'object' || !Array.isArray(rg.listIds)) continue;
+            const gListIds = rg.listIds.filter(
+              (id): id is string => typeof id === 'string' && id.trim().length > 0,
+            );
+            if (gListIds.length === 0) continue;
+            validGroups.push({
+              id:
+                typeof rg.id === 'string' && rg.id.trim()
+                  ? rg.id.trim().slice(0, 128)
+                  : `group-${now}-${validGroups.length}`,
+              name:
+                typeof rg.name === 'string' && rg.name.trim()
+                  ? rg.name.trim().slice(0, 160)
+                  : 'Groupe',
+              listIds: gListIds.slice(0, 50),
+              createdAt: clampNum(rg.createdAt, 0, 9999999999999, now),
+            });
+          }
+          setListGroups(validGroups);
+        }
+
+        if (Array.isArray(parsed.deletedListIds)) {
+          const cleanDeleted = parsed.deletedListIds
+            .filter(
+              (id): id is string =>
+                typeof id === 'string' && id.trim().length > 0 && !restoredListIds.has(id),
+            )
+            .slice(0, 200);
+          setDeletedListIds(Array.from(new Set(cleanDeleted)));
+        } else {
+          // Clear any stale tombstones that conflict with restored lists
+          setDeletedListIds((prev) => prev.filter((id) => !restoredListIds.has(id)));
+        }
+
         if (parsed.progress && typeof parsed.progress === 'object') {
           const firstId = migratedLists[0]?.id ?? 'jp-lecon-1';
           setProgress((prev) => ({
@@ -1285,6 +1466,31 @@ export function useAppStore() {
               : prev.notificationFeed.slice(0, 5),
           }));
         }
+
+        // Restore optional workbook & translation history snapshots safely
+        try {
+          if (parsed.workbookLesson1 && typeof parsed.workbookLesson1 === 'object') {
+            localStorage.setItem(
+              'lexiparcours_workbook_lesson1_v1',
+              JSON.stringify(parsed.workbookLesson1),
+            );
+          }
+          if (parsed.workbookAllSheets && typeof parsed.workbookAllSheets === 'object') {
+            localStorage.setItem(
+              'lexiparcours_workbook_all_v1',
+              JSON.stringify(parsed.workbookAllSheets),
+            );
+          }
+          if (Array.isArray(parsed.translationHistory)) {
+            localStorage.setItem(
+              'lexiparcours_translation_history_v1',
+              JSON.stringify(parsed.translationHistory.slice(0, 25)),
+            );
+          }
+        } catch {
+          // Ignore optional localStorage quota errors
+        }
+
         return {
           ok: true,
           message: `Sauvegarde restaurée avec succès (${migratedLists.length} listes).`,

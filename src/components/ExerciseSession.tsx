@@ -55,6 +55,7 @@ import {
   JapaneseTermDisplay,
   VocabIllustration,
 } from './JapaneseTermDisplay';
+import celebrationTrophyImg from '../assets/images/celebration_trophy_emblem_1795823514349.jpg';
 
 interface ExerciseSessionProps {
   level: LevelUnit;
@@ -128,6 +129,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
   const [selectedFrPairId, setSelectedFrPairId] = useState<string | null>(null);
   const [matchedPairIds, setMatchedPairIds] = useState<string[]>([]);
   const [wrongPairFlash, setWrongPairFlash] = useState(false);
+  const wrongPairTimerRef = useRef<number | null>(null);
 
   // Speaking state
   const [isListeningMic, setIsListeningMic] = useState(false);
@@ -188,6 +190,10 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     setSelectedJpPairId(null);
     setSelectedFrPairId(null);
     setMatchedPairIds([]);
+    if (wrongPairTimerRef.current !== null) {
+      window.clearTimeout(wrongPairTimerRef.current);
+      wrongPairTimerRef.current = null;
+    }
     setWrongPairFlash(false);
     setSpokenTranscript('');
     setSpokenSimilarity(null);
@@ -246,6 +252,10 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
   useEffect(() => {
     return () => {
       stopSpeaking();
+      if (wrongPairTimerRef.current !== null) {
+        window.clearTimeout(wrongPairTimerRef.current);
+        wrongPairTimerRef.current = null;
+      }
       if (recognizerRef.current) {
         try {
           recognizerRef.current.abort();
@@ -320,7 +330,11 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
         } else {
           playFeedbackSound('wrong', soundEnabled);
           setWrongPairFlash(true);
-          window.setTimeout(() => {
+          if (wrongPairTimerRef.current !== null) {
+            window.clearTimeout(wrongPairTimerRef.current);
+          }
+          wrongPairTimerRef.current = window.setTimeout(() => {
+            wrongPairTimerRef.current = null;
             setSelectedJpPairId(null);
             setSelectedFrPairId(null);
             setWrongPairFlash(false);
@@ -676,12 +690,6 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     handleCheck,
   ]);
 
-  useEffect(() => {
-    if (feedback) {
-      window.scrollTo({top: 0, behavior: 'smooth'});
-    }
-  }, [feedback]);
-
   if (completed) {
     const baseCount = Math.max(1, initialExercises.length);
     const accuracy = Math.min(
@@ -699,7 +707,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
           <div className="inline-flex rounded-2xl bg-white p-2 dark:ring-1 dark:ring-slate-700">
             <img
-              src="/src/assets/images/celebration_trophy_emblem_1795823514349.jpg"
+              src={celebrationTrophyImg}
               alt="Trophée de réussite"
               referrerPolicy="no-referrer"
               className="h-36 w-36 rounded-xl object-contain"
@@ -1663,7 +1671,9 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   </p>
                 )}
 
-                {(spokenTranscript || feedback?.status === 'wrong') && (
+                {(spokenTranscript ||
+                  feedback?.status === 'wrong' ||
+                  feedback?.status === 'skipped') && (
                   <div
                     className={`w-full rounded-xl border px-4 py-3 text-center ${
                       feedback?.status === 'wrong'
@@ -1672,9 +1682,15 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     }`}
                   >
                     <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      Vous avez dit :
+                      {feedback?.status === 'skipped'
+                        ? 'Prononciation attendue :'
+                        : 'Vous avez dit :'}
                     </div>
-                    {feedback?.status === 'wrong' ? (
+                    {feedback?.status === 'skipped' ? (
+                      <div className="mt-1 font-jp text-base font-bold text-emerald-700 dark:text-emerald-300">
+                        {current.targetAnswer}
+                      </div>
+                    ) : feedback?.status === 'wrong' ? (
                       <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-jp text-base">
                         <span className="line-through decoration-2 text-rose-600 dark:text-rose-400">
                           {spokenTranscript ? `« ${spokenTranscript} »` : 'Aucune réponse'}
@@ -1694,7 +1710,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         « {spokenTranscript} »
                       </div>
                     )}
-                    {spokenSimilarity !== null && (
+                    {spokenSimilarity !== null && feedback?.status !== 'skipped' && (
                       <div
                         className={`mt-1 font-mono text-xs font-semibold tabular-nums ${
                           feedback?.status === 'wrong'
@@ -1798,6 +1814,31 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   })}
                 </div>
               </div>
+              {feedback?.status === 'wrong' && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-800/80 dark:bg-emerald-950/40">
+                  <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    Correspondances attendues :
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-1 gap-1 sm:grid-cols-2">
+                    {current.pairs
+                      .filter((p) => !matchedPairIds.includes(p.wordId))
+                      .map((p) => (
+                        <div
+                          key={`ans-${p.wordId}`}
+                          className="flex items-center gap-1.5 text-xs sm:text-sm"
+                        >
+                          <span className="font-jp font-bold text-emerald-900 dark:text-emerald-200">
+                            {p.jpDisplay}
+                          </span>
+                          <span className="text-slate-400">→</span>
+                          <span className="font-medium text-slate-700 dark:text-slate-200">
+                            {p.translation}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

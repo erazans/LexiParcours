@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import {getLanguageOption} from '../data/starterLists';
+import mascotOwlImg from '../assets/images/mascot_owl_scholar_1795823513322.jpg';
 import {CustomSelect} from './CustomSelect';
 import {
   CharacterMastery,
@@ -241,7 +242,7 @@ export const LearningPath: React.FC<LearningPathProps> = ({
       <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto flex h-32 w-32 items-center justify-center rounded-2xl bg-white p-2 dark:ring-1 dark:ring-slate-700">
           <img
-            src="/src/assets/images/mascot_owl_scholar_1795823513322.jpg"
+            src={mascotOwlImg}
             alt="Mascotte LexiParcours"
             referrerPolicy="no-referrer"
             className="h-full w-full rounded-xl object-contain"
@@ -367,7 +368,7 @@ export const LearningPath: React.FC<LearningPathProps> = ({
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-start gap-4">
           <img
-            src="/src/assets/images/mascot_owl_scholar_1795823513322.jpg"
+            src={mascotOwlImg}
             alt="Mascotte LexiParcours"
             referrerPolicy="no-referrer"
             className="h-16 w-16 shrink-0 rounded-xl border border-slate-100 bg-white object-contain p-1 dark:border-slate-700"

@@ -25,17 +25,36 @@ const MIME_TYPES = {
 
 const ALLOWED_TTS_LANGS = new Set(['ja', 'fr', 'en', 'es', 'de']);
 
-async function handleTtsRequest(urlObj) {
-  const rawText = (urlObj.searchParams.get('text') || '').trim();
-  const rawLang = (urlObj.searchParams.get('lang') || 'ja').trim().toLowerCase();
-  const langCode = rawLang.split('-')[0];
+function splitTtsChunks(text, maxLen = 160) {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= maxLen) return [cleaned];
 
-  if (!rawText || rawText.length > 180) {
-    return new Response('Bad Request', {status: 400});
+  const chunks = [];
+  let remaining = cleaned;
+  while (remaining.length > maxLen) {
+    const slice = remaining.slice(0, maxLen);
+    let cut = -1;
+    for (let i = slice.length - 1; i >= Math.floor(maxLen * 0.45); i--) {
+      if (/[。！？.!?;、,\n]/.test(slice[i])) {
+        cut = i + 1;
+        break;
+      }
+    }
+    if (cut === -1) {
+      const lastSpace = slice.lastIndexOf(' ');
+      cut = lastSpace >= Math.floor(maxLen * 0.45) ? lastSpace + 1 : maxLen;
+    }
+    const piece = remaining.slice(0, cut).trim();
+    if (piece) chunks.push(piece);
+    remaining = remaining.slice(cut).trim();
   }
+  if (remaining) chunks.push(remaining);
+  return chunks.slice(0, 8);
+}
 
-  const safeLang = ALLOWED_TTS_LANGS.has(langCode) ? langCode : 'ja';
-  const encoded = encodeURIComponent(rawText);
+async function fetchTtsChunkBuffer(chunk, safeLang) {
+  const encoded = encodeURIComponent(chunk);
   const endpoints = [
     `https://translate.google.com/translate_tts?ie=UTF-8&tl=${safeLang}&client=tw-ob&q=${encoded}`,
     `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${safeLang}&client=gtx&q=${encoded}`,
@@ -56,23 +75,99 @@ async function handleTtsRequest(urlObj) {
       if (resp.ok && (ct.includes('audio') || ct.includes('octet-stream'))) {
         const buf = await resp.arrayBuffer();
         if (buf.byteLength > 200) {
-          return new Response(buf, {
-            status: 200,
-            headers: {
-              'Content-Type': 'audio/mpeg',
-              'Cache-Control': 'public, max-age=86400',
-            },
-          });
+          return Buffer.from(buf);
         }
       }
     } catch {
       // Try next TTS endpoint
     }
   }
-  return new Response('TTS unavailable', {status: 503});
+  return null;
+}
+
+async function handleTtsRequest(urlObj) {
+  const rawText = (urlObj.searchParams.get('text') || '').trim();
+  const rawLang = (urlObj.searchParams.get('lang') || 'ja').trim().toLowerCase();
+  const langCode = rawLang.split('-')[0];
+
+  if (!rawText || rawText.length > 1000) {
+    return new Response('Bad Request', {status: 400});
+  }
+
+  const safeLang = ALLOWED_TTS_LANGS.has(langCode) ? langCode : 'ja';
+  const chunks = splitTtsChunks(rawText, 160);
+  if (chunks.length === 0) {
+    return new Response('Bad Request', {status: 400});
+  }
+
+  const buffers = [];
+  for (const chunk of chunks) {
+    const buf = await fetchTtsChunkBuffer(chunk, safeLang);
+    if (!buf) {
+      return new Response('TTS unavailable', {status: 503});
+    }
+    buffers.push(buf);
+  }
+
+  const combined = buffers.length === 1 ? buffers[0] : Buffer.concat(buffers);
+  return new Response(combined, {
+    status: 200,
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      'Cache-Control': 'public, max-age=86400',
+    },
+  });
+}
+
+async function handleTranslateRequest(urlObj) {
+  const rawQ = (urlObj.searchParams.get('q') || '').trim();
+  const rawSl = (urlObj.searchParams.get('sl') || 'fr').trim().toLowerCase();
+  const rawTl = (urlObj.searchParams.get('tl') || 'ja').trim().toLowerCase();
+
+  if (!rawQ || rawQ.length > 1000) {
+    return new Response(JSON.stringify({error: 'Texte invalide ou trop long.'}), {
+      status: 400,
+      headers: {'Content-Type': 'application/json; charset=utf-8'},
+    });
+  }
+
+  const sl = ALLOWED_TTS_LANGS.has(rawSl) ? rawSl : 'fr';
+  const tl = ALLOWED_TTS_LANGS.has(rawTl) ? rawTl : 'ja';
+
+  try {
+    const target = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&hl=fr&dj=1&dt=t&dt=rm&dt=bd&dt=at&q=${encodeURIComponent(rawQ)}`;
+    const resp = await net.fetch(target, {
+      bypassCustomProtocolHandlers: true,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+        Accept: 'application/json',
+      },
+    });
+    if (!resp.ok) {
+      return new Response(JSON.stringify({error: 'Service de traduction temporairement indisponible.'}), {
+        status: 502,
+        headers: {'Content-Type': 'application/json; charset=utf-8'},
+      });
+    }
+    const text = await resp.text();
+    return new Response(text, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+      },
+    });
+  } catch {
+    return new Response(JSON.stringify({error: 'Service de traduction temporairement indisponible.'}), {
+      status: 503,
+      headers: {'Content-Type': 'application/json; charset=utf-8'},
+    });
+  }
 }
 
 function registerAppProtocol(distDir) {
+  const resolvedDistDir = path.resolve(distDir);
   session.defaultSession.protocol.handle('https', async (request) => {
     let urlObj;
     try {
@@ -96,18 +191,38 @@ function registerAppProtocol(distDir) {
       return handleTtsRequest(urlObj);
     }
 
-    const decodedPath = decodeURIComponent(urlObj.pathname || '/');
+    if (urlObj.pathname === '/api/translate') {
+      return handleTranslateRequest(urlObj);
+    }
+
+    let decodedPath;
+    try {
+      decodedPath = decodeURIComponent(urlObj.pathname || '/');
+    } catch {
+      return new Response('Bad Request', {status: 400});
+    }
+
     const safePath = path
       .normalize(decodedPath)
       .replace(/^(\.\.[/\\])+/, '')
       .replace(/^[/\\]+/, '');
 
-    let filePath = path.join(distDir, safePath === '' ? 'index.html' : safePath);
+    let filePath = path.resolve(
+      resolvedDistDir,
+      safePath === '' ? 'index.html' : safePath,
+    );
+    if (
+      filePath !== resolvedDistDir &&
+      !filePath.startsWith(resolvedDistDir + path.sep)
+    ) {
+      return new Response('Forbidden', {status: 403});
+    }
+
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
       if (path.extname(safePath) !== '') {
         return new Response('Not Found', {status: 404});
       }
-      filePath = path.join(distDir, 'index.html');
+      filePath = path.join(resolvedDistDir, 'index.html');
     }
 
     const ext = path.extname(filePath).toLowerCase();
@@ -451,7 +566,14 @@ async function createWindow() {
         },
       };
     }
-    shell.openExternal(url);
+    try {
+      const parsedExternal = new URL(url);
+      if (parsedExternal.protocol === 'https:' || parsedExternal.protocol === 'http:') {
+        shell.openExternal(url);
+      }
+    } catch {
+      // Ignore malformed external URL
+    }
     return {action: 'deny'};
   });
 

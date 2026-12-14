@@ -70,10 +70,12 @@ export async function extractVocabularyFromPdf(
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({data: new Uint8Array(arrayBuffer)});
   const pdf = await loadingTask.promise;
+  const pageCount = pdf.numPages;
 
   const formattedLines: string[] = [];
 
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+  try {
+  for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
     const page = await pdf.getPage(pageNum);
     const textContent = await page.getTextContent();
 
@@ -247,9 +249,22 @@ export async function extractVocabularyFromPdf(
     }
   }
 
+  } finally {
+    try {
+      await pdf.cleanup();
+    } catch {
+      // Ignore cleanup errors
+    }
+    try {
+      await loadingTask.destroy();
+    } catch {
+      // Ignore destroy errors
+    }
+  }
+
   return {
     formattedText: formattedLines.join('\n'),
     rowCount: formattedLines.length,
-    pageCount: pdf.numPages,
+    pageCount,
   };
 }
