@@ -293,9 +293,15 @@ export const LearningPath: React.FC<LearningPathProps> = ({
   const standardLists = allDecks.filter((d) => !d.isGroup);
   const mergedGroups = allDecks.filter((d) => d.isGroup);
 
-  // 2A. Error Review words (wrongCount > 0 or mastery < 55)
+  // 2A. Error Review words: active unresolved errors (cleared once reviewed and answered correctly)
   const errorWords = [...activeList.words]
-    .filter((w) => w.wrongCount > 0 || (w.correctCount + w.wrongCount > 0 && w.mastery < 60))
+    .filter(
+      (w) =>
+        w.needsErrorReview === true ||
+        (w.needsErrorReview === undefined &&
+          (w.wrongCount > 0 ||
+            (w.correctCount + w.wrongCount > 0 && w.mastery < 60))),
+    )
     .sort((a, b) => b.wrongCount - a.wrongCount || a.mastery - b.mastery);
 
   const reviewTargetWords =

@@ -304,8 +304,13 @@ export default function App() {
               onToggleFavorite={(wordId) =>
                 store.toggleWordFavorite(session.listId, wordId)
               }
-              onWordResult={(wordId, isCorrect) =>
-                store.applyExerciseWordResult(session.listId, wordId, isCorrect)
+              onWordResult={(wordId, isCorrect, isRetry) =>
+                store.applyExerciseWordResult(
+                  session.listId,
+                  wordId,
+                  isCorrect,
+                  isRetry,
+                )
               }
               onComplete={(result) => store.completeLesson(result)}
               onExit={() => setSession(null)}

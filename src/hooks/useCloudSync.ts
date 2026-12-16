@@ -120,6 +120,7 @@ function listSignature(list: VocabList): string {
       correctCount: w.correctCount,
       wrongCount: w.wrongCount,
       mastery: w.mastery,
+      needsErrorReview: w.needsErrorReview ?? null,
     })),
   });
 }

@@ -942,7 +942,7 @@ export function useAppStore() {
   }, []);
 
   const applyExerciseWordResult = useCallback(
-    (listId: string, wordId: string, isCorrect: boolean) => {
+    (listId: string, wordId: string, isCorrect: boolean, isRetry = false) => {
       const isGroupId = listId.startsWith('group-');
       setLists((prev) =>
         prev.map((l) => {
@@ -953,7 +953,9 @@ export function useAppStore() {
             ...l,
             updatedAt: Date.now(),
             words: l.words.map((w) =>
-              w.id === wordId ? updateWordFromExercise(w, isCorrect) : w,
+              w.id === wordId
+                ? updateWordFromExercise(w, isCorrect, undefined, {isRetry})
+                : w,
             ),
           };
         }),
@@ -1372,6 +1374,9 @@ export function useAppStore() {
               correctCount: clampNum(rw.correctCount, 0, 1000000, 0),
               wrongCount: clampNum(rw.wrongCount, 0, 1000000, 0),
               mastery: clampNum(rw.mastery, 0, 100, 0),
+              ...(typeof rw.needsErrorReview === 'boolean'
+                ? {needsErrorReview: rw.needsErrorReview}
+                : {}),
             });
           }
 
@@ -1523,6 +1528,7 @@ export function useAppStore() {
           correctCount: 0,
           wrongCount: 0,
           mastery: 0,
+          needsErrorReview: false,
         })),
       })),
     );

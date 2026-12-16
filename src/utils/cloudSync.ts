@@ -61,6 +61,9 @@ function sanitizeWordForCloud(word: VocabWord): Record<string, unknown> {
     clean.exampleTranslation = sanitizeString(word.exampleTranslation, 400);
   if (word.category) clean.category = sanitizeString(word.category, 80);
   if (typeof word.favorite === 'boolean') clean.favorite = word.favorite;
+  if (typeof word.needsErrorReview === 'boolean') {
+    clean.needsErrorReview = word.needsErrorReview;
+  }
   if (word.personalNote) clean.personalNote = sanitizeString(word.personalNote, 400);
 
   return clean;

@@ -27,6 +27,7 @@ export function rateFlashcard(
       correctCount,
       wrongCount,
       mastery,
+      needsErrorReview: true,
       nextReviewAt: now + 2 * MINUTE_MS,
     };
   }
@@ -62,6 +63,7 @@ export function rateFlashcard(
     correctCount,
     wrongCount,
     mastery,
+    needsErrorReview: rating === 'hard' ? word.needsErrorReview : false,
     nextReviewAt: now + intervalDays * DAY_MS,
   };
 }
@@ -70,6 +72,7 @@ export function updateWordFromExercise(
   word: VocabWord,
   isCorrect: boolean,
   now = Date.now(),
+  options?: {isRetry?: boolean},
 ): VocabWord {
   if (isCorrect) {
     const mastery = Math.min(100, word.mastery + 16);
@@ -81,6 +84,7 @@ export function updateWordFromExercise(
       repetitions: word.repetitions + 1,
       intervalDays: nextInterval,
       mastery,
+      needsErrorReview: options?.isRetry ? word.needsErrorReview : false,
       nextReviewAt: now + nextInterval * DAY_MS,
     };
   }
@@ -91,6 +95,7 @@ export function updateWordFromExercise(
     repetitions: 0,
     intervalDays: 0,
     mastery: Math.max(0, word.mastery - 12),
+    needsErrorReview: true,
     nextReviewAt: now,
   };
 }

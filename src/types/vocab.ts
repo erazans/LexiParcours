@@ -48,6 +48,8 @@ export interface VocabWord {
   correctCount: number;
   wrongCount: number;
   mastery: number; // 0..100
+  /** True when the word has an unresolved error pending in Learning Path error review */
+  needsErrorReview?: boolean;
 }
 
 export interface VocabList {

@@ -66,7 +66,7 @@ interface ExerciseSessionProps {
   readingDisplayMode: ReadingDisplayMode;
   favoriteWordIds?: string[];
   onToggleFavorite?: (wordId: string) => void;
-  onWordResult: (wordId: string, isCorrect: boolean) => void;
+  onWordResult: (wordId: string, isCorrect: boolean, isRetry?: boolean) => void;
   onComplete: (result: {
     levelId: string;
     accuracy: number;
@@ -107,6 +107,9 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
   const [firstTryCorrect, setFirstTryCorrect] = useState(0);
   const [totalAttempts, setTotalAttempts] = useState(0);
   const [completed, setCompleted] = useState(false);
+
+  // Track words failed during this session so immediate retries don't clear error-review flag
+  const failedWordIdsRef = useRef<Set<string>>(new Set());
 
   // Per-question interaction states
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -270,8 +273,13 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     (isCorrect: boolean, detail?: string, isAlmostAccent = false) => {
       if (!current || feedback) return;
       const isRetryItem = current.id.includes('-retry-');
+      if (!isCorrect) {
+        failedWordIdsRef.current.add(current.word.id);
+      }
+      const keepErrorFlag =
+        isRetryItem || failedWordIdsRef.current.has(current.word.id);
       setTotalAttempts((n) => n + 1);
-      onWordResult(current.word.id, isCorrect);
+      onWordResult(current.word.id, isCorrect, isCorrect ? keepErrorFlag : isRetryItem);
 
       if (isCorrect) {
         if (!isRetryItem) {
@@ -368,6 +376,17 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
       setTypedAnswer(finalizeKanaInput(typedAnswer, targetScript));
     }
   };
+
+  const validateMcqOption = useCallback(
+    (option: string) => {
+      if (!current || feedback) return;
+      setSelectedOption(option);
+      const ok =
+        normalizeText(option) === normalizeText(current.targetAnswer);
+      submitResult(ok);
+    },
+    [current, feedback, submitResult],
+  );
 
   const handleCheck = useCallback(() => {
     if (!current || feedback) return;
@@ -972,10 +991,13 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                       type="button"
                       disabled={Boolean(feedback)}
                       onClick={() => {
-                        playFeedbackSound('tap', soundEnabled);
-                        setSelectedOption(option);
+                        if (selectedOption !== option) {
+                          playFeedbackSound('tap', soundEnabled);
+                          setSelectedOption(option);
+                        }
                       }}
-                      className={`flex min-h-[46px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm transition-colors sm:min-h-[54px] sm:px-4 sm:py-3 sm:text-base ${style}`}
+                      onDoubleClick={() => validateMcqOption(option)}
+                      className={`flex min-h-[46px] select-none items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm transition-colors sm:min-h-[54px] sm:px-4 sm:py-3 sm:text-base ${style}`}
                     >
                       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/20 font-mono text-xs font-semibold">
                         {idx + 1}
@@ -1550,10 +1572,13 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         type="button"
                         disabled={Boolean(feedback)}
                         onClick={() => {
-                          playFeedbackSound('tap', soundEnabled);
-                          setSelectedOption(option);
+                          if (selectedOption !== option) {
+                            playFeedbackSound('tap', soundEnabled);
+                            setSelectedOption(option);
+                          }
                         }}
-                        className={`flex min-h-[46px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left font-jp text-base transition-colors sm:min-h-[52px] sm:px-4 sm:py-3 ${style}`}
+                        onDoubleClick={() => validateMcqOption(option)}
+                        className={`flex min-h-[46px] select-none items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left font-jp text-base transition-colors sm:min-h-[52px] sm:px-4 sm:py-3 ${style}`}
                       >
                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/20 font-mono text-xs font-semibold">
                           {idx + 1}
