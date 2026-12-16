@@ -481,7 +481,10 @@ export const KanaKanjiView: React.FC<KanaKanjiViewProps> = ({
   }, [catalog, characterMastery]);
 
   const speakCharacter = (item: CharacterItem, rate = 0.88) => {
-    speakText(getSpeakableTextForCharacter(item), 'ja-JP', {rate});
+    speakText(getSpeakableTextForCharacter(item), 'ja-JP', {
+      rate,
+      literalKana: item.category !== 'kanji',
+    });
   };
 
   const handleSwitchScript = (next: ScriptCategory) => {

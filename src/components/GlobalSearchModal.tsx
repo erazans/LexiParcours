@@ -508,7 +508,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                               speakText(
                                 getSpeakableTextForCharacter(c),
                                 'ja-JP',
-                                {rate: 0.88},
+                                {rate: 0.88, literalKana: c.category !== 'kanji'},
                               );
                             }}
                             aria-label={`Écouter ${c.char}`}

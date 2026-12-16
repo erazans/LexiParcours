@@ -1264,7 +1264,7 @@ export function useAppStore() {
 
     const payload = {
       app: 'LexiParcours',
-      version: '1.5.0',
+      version: '1.5.1',
       exportedAt: Date.now(),
       lists,
       listGroups,

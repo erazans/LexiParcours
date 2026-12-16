@@ -345,18 +345,33 @@ export function setGlobalSpeechRateMode(mode: 'normal' | 'slow'): void {
   }
 }
 
+/**
+ * When Japanese TTS receives standalone "は" (alone or isolated by spaces as a
+ * particle token such as "わたし は にほんじん です"), engines pronounce it "ha"
+ * instead of the topic particle "wa". Convert standalone "は" to "わ" for speech
+ * synthesis unless `literalKana` is explicitly requested (e.g. Hiragana chart/quiz).
+ */
+function normalizeJapaneseSpeechText(
+  text: string,
+  literalKana = false,
+): string {
+  if (literalKana) return text;
+  return text.replace(/(^|\s)は(?=\s|$|[。、！？!?.,])/g, '$1わ');
+}
+
 export function speakText(
   text: string,
   lang: string,
   options?: {
     rate?: number;
+    literalKana?: boolean;
     onStart?: () => void;
     onEnd?: () => void;
     onError?: () => void;
   },
 ): void {
-  const cleanText = text.replace(/[〜~]/g, '').trim();
-  if (!cleanText || typeof window === 'undefined') {
+  const rawCleanText = text.replace(/[〜~]/g, '').trim();
+  if (!rawCleanText || typeof window === 'undefined') {
     options?.onError?.();
     return;
   }
@@ -367,6 +382,9 @@ export function speakText(
   const baseRate = options?.rate ?? 0.95;
   const rate = globalMode === 'slow' ? Math.min(baseRate, 0.72) : baseRate;
   const isJa = lang.toLowerCase().startsWith('ja');
+  const cleanText = isJa
+    ? normalizeJapaneseSpeechText(rawCleanText, options?.literalKana)
+    : rawCleanText;
 
   // Android native bridge: avoids Android WebView's missing speechSynthesis & missing /api/tts route
   if (window.LexiAndroidTts) {
