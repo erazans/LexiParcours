@@ -174,6 +174,35 @@ export interface AppNotification {
   kind: 'reminder' | 'milestone' | 'flashcard';
 }
 
+export type FlashcardStudyOrder = 'reviews-first' | 'new-first';
+
+export interface FlashcardLimitsSettings {
+  /** Max new cards introduced per day per deck (0..100, default 10) */
+  newCardsPerDay: number;
+  /** Max review cards per day per deck (0 = unlimited, default 50) */
+  reviewsPerDay: number;
+  /** Study order inside today's Anki queue */
+  studyOrder: FlashcardStudyOrder;
+}
+
+export interface FlashcardDailyDeckUsage {
+  /** IDs of new cards first introduced today in this deck */
+  newSeenIds: string[];
+  /** IDs of review cards reviewed today in this deck */
+  reviewSeenIds: string[];
+  /** IDs of cards currently in today's learning/relearning ("À revoir") queue */
+  learningIds: string[];
+  /** Temporary today-only extra new card slots added via custom study */
+  extraNewQuota?: number;
+  /** Temporary today-only extra review card slots added via custom study */
+  extraReviewQuota?: number;
+}
+
+export interface FlashcardDailyState {
+  date: string; // YYYY-MM-DD
+  byDeck: Record<string, FlashcardDailyDeckUsage>;
+}
+
 export interface UserProgress {
   xp: number;
   dailyXp: number;
@@ -195,6 +224,8 @@ export interface UserProgress {
   studyHistory?: string[]; // Array of YYYY-MM-DD study dates
   workbookScores?: Record<string, {correct: number; total: number; updatedAt: number}>;
   streakFreezeEnabled?: boolean;
+  flashcardLimits?: FlashcardLimitsSettings;
+  flashcardDailyState?: FlashcardDailyState;
 }
 
 export type ActiveTab =

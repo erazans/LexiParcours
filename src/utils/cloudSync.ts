@@ -1,6 +1,9 @@
 import {serverTimestamp} from 'firebase/firestore';
 import {
   CharacterMastery,
+  FlashcardDailyDeckUsage,
+  FlashcardDailyState,
+  FlashcardLimitsSettings,
   LevelCompletion,
   NotificationSettings,
   ReadingDisplayMode,
@@ -10,6 +13,7 @@ import {
   VocabListGroup,
   VocabWord,
 } from '../types/vocab';
+import {sanitizeFlashcardLimits} from './srs';
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
@@ -359,6 +363,22 @@ export function parseRemoteProfile(
       data.workbookScores && typeof data.workbookScores === 'object'
         ? (data.workbookScores as UserProgress['workbookScores'])
         : fallback.workbookScores,
+    flashcardLimits:
+      data.flashcardLimits && typeof data.flashcardLimits === 'object'
+        ? sanitizeFlashcardLimits(
+            data.flashcardLimits as Partial<FlashcardLimitsSettings>,
+          )
+        : sanitizeFlashcardLimits(fallback.flashcardLimits),
+    flashcardDailyState:
+      data.flashcardDailyState &&
+      typeof data.flashcardDailyState === 'object' &&
+      typeof (data.flashcardDailyState as Record<string, unknown>).date ===
+        'string' &&
+      (data.flashcardDailyState as Record<string, unknown>).byDeck &&
+      typeof (data.flashcardDailyState as Record<string, unknown>).byDeck ===
+        'object'
+        ? (data.flashcardDailyState as FlashcardDailyState)
+        : fallback.flashcardDailyState,
   };
 
   const deletedListIds = Array.isArray(data.deletedListIds)
@@ -492,6 +512,44 @@ export function mergeUserProgress(
         ? remote.dailyXp
         : local.dailyXp;
 
+  let mergedDailyState = remote.flashcardDailyState ?? local.flashcardDailyState;
+  if (local.flashcardDailyState && remote.flashcardDailyState) {
+    if (local.flashcardDailyState.date > remote.flashcardDailyState.date) {
+      mergedDailyState = local.flashcardDailyState;
+    } else if (
+      remote.flashcardDailyState.date > local.flashcardDailyState.date
+    ) {
+      mergedDailyState = remote.flashcardDailyState;
+    } else {
+      const byDeck: Record<string, FlashcardDailyDeckUsage> = {};
+      const deckIds = new Set([
+        ...Object.keys(local.flashcardDailyState.byDeck ?? {}),
+        ...Object.keys(remote.flashcardDailyState.byDeck ?? {}),
+      ]);
+      for (const id of deckIds) {
+        const l = local.flashcardDailyState.byDeck?.[id];
+        const r = remote.flashcardDailyState.byDeck?.[id];
+        byDeck[id] = {
+          newSeenIds: Array.from(
+            new Set([...(l?.newSeenIds ?? []), ...(r?.newSeenIds ?? [])]),
+          ).slice(-500),
+          reviewSeenIds: Array.from(
+            new Set([...(l?.reviewSeenIds ?? []), ...(r?.reviewSeenIds ?? [])]),
+          ).slice(-1000),
+          learningIds: Array.from(
+            new Set([...(l?.learningIds ?? []), ...(r?.learningIds ?? [])]),
+          ).slice(-300),
+          extraNewQuota: Math.max(l?.extraNewQuota ?? 0, r?.extraNewQuota ?? 0),
+          extraReviewQuota: Math.max(
+            l?.extraReviewQuota ?? 0,
+            r?.extraReviewQuota ?? 0,
+          ),
+        };
+      }
+      mergedDailyState = {date: local.flashcardDailyState.date, byDeck};
+    }
+  }
+
   return {
     ...remote,
     theme: local.theme,
@@ -511,6 +569,10 @@ export function mergeUserProgress(
     characterMastery,
     workbookScores,
     studyHistory: mergedStudyHistory,
+    flashcardLimits: sanitizeFlashcardLimits(
+      remote.flashcardLimits ?? local.flashcardLimits,
+    ),
+    flashcardDailyState: mergedDailyState,
     notificationFeed: local.notificationFeed,
   };
 }
@@ -569,6 +631,8 @@ export function profileSignature(
     characterMastery: progress.characterMastery,
     workbookScores: progress.workbookScores ?? {},
     studyHistory: progress.studyHistory ?? [],
+    flashcardLimits: sanitizeFlashcardLimits(progress.flashcardLimits),
+    flashcardDailyState: progress.flashcardDailyState ?? null,
     totalExercisesCompleted: progress.totalExercisesCompleted,
     activeListId: progress.activeListId,
     notifications: progress.notifications,

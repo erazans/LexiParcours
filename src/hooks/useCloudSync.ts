@@ -82,6 +82,8 @@ interface EncryptedProfilePayload {
   characterMastery: UserProgress['characterMastery'];
   workbookScores?: UserProgress['workbookScores'];
   studyHistory?: string[];
+  flashcardLimits?: UserProgress['flashcardLimits'];
+  flashcardDailyState?: UserProgress['flashcardDailyState'];
   totalExercisesCompleted: number;
   activeListId: string;
   deletedListIds: string[];
@@ -153,6 +155,8 @@ function serializeProfileForEncryption(
     characterMastery: progress.characterMastery,
     workbookScores: progress.workbookScores ?? {},
     studyHistory: (progress.studyHistory ?? []).slice(-60),
+    flashcardLimits: progress.flashcardLimits,
+    flashcardDailyState: progress.flashcardDailyState,
     totalExercisesCompleted: progress.totalExercisesCompleted,
     activeListId: progress.activeListId ?? '',
     deletedListIds: Array.from(new Set(deletedListIds)).slice(0, 200),

@@ -1,8 +1,9 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createWord, getStarterLists} from '../data/starterLists';
 import {
   AppNotification,
   CharacterMastery,
+  FlashcardLimitsSettings,
   NotificationSettings,
   ReadingDisplayMode,
   ThemeMode,
@@ -12,9 +13,14 @@ import {
   VocabWord,
 } from '../types/vocab';
 import {
+  buildAnkiDailyQueue,
+  DEFAULT_FLASHCARD_LIMITS,
   FlashcardRating,
-  isWordDue,
+  getTodayDeckUsage,
+  isNewWord,
   rateFlashcard,
+  recordDeckCardStudy,
+  sanitizeFlashcardLimits,
   updateWordFromExercise,
 } from '../utils/srs';
 import {useCloudSync} from './useCloudSync';
@@ -219,6 +225,8 @@ function defaultProgress(firstListId: string): UserProgress {
     studyHistory: [],
     totalExercisesCompleted: 0,
     activeListId: firstListId,
+    flashcardLimits: {...DEFAULT_FLASHCARD_LIMITS},
+    flashcardDailyState: {date: todayKey(), byDeck: {}},
     notifications: {
       enabled: false,
       dailyReminderTime: '19:00',
@@ -280,6 +288,14 @@ function loadProgress(firstListId: string): UserProgress {
           : parsed.lastStudyDate
             ? [parsed.lastStudyDate]
             : [],
+        flashcardLimits: sanitizeFlashcardLimits(parsed.flashcardLimits),
+        flashcardDailyState:
+          parsed.flashcardDailyState &&
+          parsed.flashcardDailyState.date === today &&
+          parsed.flashcardDailyState.byDeck &&
+          typeof parsed.flashcardDailyState.byDeck === 'object'
+            ? parsed.flashcardDailyState
+            : {date: today, byDeck: {}},
         notifications: {
           ...defaultProgress(firstListId).notifications,
           ...(parsed.notifications ?? {}),
@@ -446,6 +462,8 @@ export function sendSystemNotification(title: string, body: string): boolean {
 
 export function useAppStore() {
   const [lists, setLists] = useState<VocabList[]>(() => loadLists());
+  const listsRef = useRef<VocabList[]>(lists);
+  listsRef.current = lists;
   const [listGroups, setListGroups] = useState<VocabListGroup[]>(() =>
     loadGroups(),
   );
@@ -604,9 +622,16 @@ export function useAppStore() {
 
   const dueFlashcardsCount = useMemo(() => {
     if (!activeList) return 0;
-    const now = Date.now();
-    return activeList.words.filter((w) => isWordDue(w, now)).length;
-  }, [activeList]);
+    const today = todayKey();
+    const limits = sanitizeFlashcardLimits(progress.flashcardLimits);
+    const usage = getTodayDeckUsage(
+      progress.flashcardDailyState,
+      activeList.id,
+      today,
+    );
+    return buildAnkiDailyQueue(activeList.words, usage, limits, Date.now()).queue
+      .length;
+  }, [activeList, progress.flashcardLimits, progress.flashcardDailyState]);
 
   const unreadNotificationsCount = useMemo(() => {
     return progress.notificationFeed.filter((n) => !n.read).length;
@@ -1144,8 +1169,23 @@ export function useAppStore() {
   );
 
   const rateCard = useCallback(
-    (listId: string, wordId: string, rating: FlashcardRating) => {
+    (
+      listId: string,
+      wordId: string,
+      rating: FlashcardRating,
+      activeDeckId?: string,
+    ) => {
       const isGroupId = listId.startsWith('group-');
+      let wasNewBeforeRating = false;
+      for (const l of listsRef.current) {
+        if (!isGroupId && l.id !== listId) continue;
+        const found = l.words.find((w) => w.id === wordId);
+        if (found) {
+          wasNewBeforeRating = isNewWord(found);
+          break;
+        }
+      }
+
       setLists((prev) =>
         prev.map((l) => {
           if (!isGroupId && l.id !== listId) return l;
@@ -1162,6 +1202,7 @@ export function useAppStore() {
       );
       const bonusXp = rating === 'again' ? 2 : 5;
       const today = todayKey();
+      const trackingDeckId = activeDeckId || listId;
       setProgress((prev) => {
         const isNewDay = prev.lastStudyDate !== today;
         const continuesStreak =
@@ -1171,6 +1212,14 @@ export function useAppStore() {
         const nextHistory = Array.from(
           new Set([...(prev.studyHistory ?? []), today]),
         ).slice(-60);
+        const nextDailyState = recordDeckCardStudy(
+          prev.flashcardDailyState,
+          trackingDeckId,
+          wordId,
+          wasNewBeforeRating,
+          rating,
+          today,
+        );
         return {
           ...prev,
           xp: prev.xp + bonusXp,
@@ -1182,6 +1231,42 @@ export function useAppStore() {
             : Math.max(1, prev.streakDays),
           lastStudyDate: today,
           studyHistory: nextHistory,
+          flashcardDailyState: nextDailyState,
+        };
+      });
+    },
+    [],
+  );
+
+  const addDailyFlashcardBonus = useCallback(
+    (deckId: string, kind: 'new' | 'review', amount: number) => {
+      const safeAmount = Math.max(1, Math.min(200, Math.round(amount)));
+      const today = todayKey();
+      setProgress((prev) => {
+        const baseByDeck =
+          prev.flashcardDailyState && prev.flashcardDailyState.date === today
+            ? {...prev.flashcardDailyState.byDeck}
+            : {};
+        const currentUsage = getTodayDeckUsage(
+          prev.flashcardDailyState,
+          deckId,
+          today,
+        );
+        baseByDeck[deckId] = {
+          ...currentUsage,
+          extraNewQuota:
+            (currentUsage.extraNewQuota ?? 0) +
+            (kind === 'new' ? safeAmount : 0),
+          extraReviewQuota:
+            (currentUsage.extraReviewQuota ?? 0) +
+            (kind === 'review' ? safeAmount : 0),
+        };
+        return {
+          ...prev,
+          flashcardDailyState: {
+            date: today,
+            byDeck: baseByDeck,
+          },
         };
       });
     },
@@ -1214,6 +1299,7 @@ export function useAppStore() {
       readingDisplayMode?: ReadingDisplayMode;
       progressiveKanji?: boolean;
       streakFreezeEnabled?: boolean;
+      flashcardLimits?: Partial<FlashcardLimitsSettings>;
     }) => {
       if (patch.theme === 'light' || patch.theme === 'dark') {
         try {
@@ -1229,7 +1315,18 @@ export function useAppStore() {
         }
       }
       setProgress((prev) => {
-        const next = {...prev, ...patch};
+        const {flashcardLimits: limitsPatch, ...restPatch} = patch;
+        const nextLimits = limitsPatch
+          ? sanitizeFlashcardLimits({
+              ...sanitizeFlashcardLimits(prev.flashcardLimits),
+              ...limitsPatch,
+            })
+          : prev.flashcardLimits;
+        const next: UserProgress = {
+          ...prev,
+          ...restPatch,
+          ...(nextLimits ? {flashcardLimits: nextLimits} : {}),
+        };
         try {
           localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
         } catch {
@@ -1266,7 +1363,7 @@ export function useAppStore() {
 
     const payload = {
       app: 'LexiParcours',
-      version: '1.5.1',
+      version: '1.6.0',
       exportedAt: Date.now(),
       lists,
       listGroups,
@@ -1565,6 +1662,7 @@ export function useAppStore() {
     recordCharacterPractice,
     recordWorkbookScore,
     rateCard,
+    addDailyFlashcardBonus,
     pushNotification,
     updateNotificationSettings,
     markAllNotificationsRead,

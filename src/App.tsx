@@ -670,8 +670,14 @@ export default function App() {
                 progressiveKanji={store.progress.progressiveKanji}
                 studyHistory={store.progress.studyHistory}
                 lastStudyDate={store.progress.lastStudyDate}
+                flashcardLimits={store.progress.flashcardLimits}
+                flashcardDailyState={store.progress.flashcardDailyState}
                 onSelectList={store.setActiveListId}
                 onRateCard={store.rateCard}
+                onUpdateFlashcardLimits={(patch) =>
+                  store.updatePreferences({flashcardLimits: patch})
+                }
+                onAddDailyBonus={store.addDailyFlashcardBonus}
                 onToggleFavorite={store.toggleWordFavorite}
                 onUpdateWordNote={store.updateWordNote}
                 onStartFlashcardDrill={handleStartFlashcardDrill}

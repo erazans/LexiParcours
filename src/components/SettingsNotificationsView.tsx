@@ -38,11 +38,14 @@ import {AppUpdaterController} from '../hooks/useAppUpdater';
 import {CloudSyncState} from '../hooks/useCloudSync';
 import {
   AppNotification,
+  FlashcardLimitsSettings,
+  FlashcardStudyOrder,
   NotificationSettings,
   ReadingDisplayMode,
   ThemeMode,
   UserProgress,
 } from '../types/vocab';
+import {sanitizeFlashcardLimits} from '../utils/srs';
 import {exportTextFile} from '../utils/fileExport';
 import {
   getGlobalSpeechRateMode,
@@ -110,6 +113,7 @@ interface SettingsNotificationsViewProps {
     readingDisplayMode?: ReadingDisplayMode;
     progressiveKanji?: boolean;
     streakFreezeEnabled?: boolean;
+    flashcardLimits?: Partial<FlashcardLimitsSettings>;
   }) => void;
   onExportBackupJson?: () => string;
   onImportBackupJson?: (rawJson: string) => {ok: boolean; message: string};
@@ -811,6 +815,163 @@ export const SettingsNotificationsView: React.FC<
               </div>
             </div>
           </section>
+
+          {/* Anki / AnkiDroid Daily Flashcard Limits */}
+          {(() => {
+            const cardLimits = sanitizeFlashcardLimits(progress.flashcardLimits);
+            return (
+              <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-400">
+                    <Layers className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Limites quotidiennes des cartes mémo (style Anki)
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      Limitez le nombre de nouvelles cartes et de révisions par jour et par paquet pour mémoriser progressivement sans surcharge.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                    <div className="flex items-center justify-between text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <span>Nouvelles cartes / jour</span>
+                      <span className="font-mono text-sky-700 tabular-nums dark:text-sky-400">
+                        {cardLimits.newCardsPerDay} / j
+                      </span>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      {[5, 10, 15, 20, 30].map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() =>
+                            onUpdatePreferences({
+                              flashcardLimits: {newCardsPerDay: val},
+                            })
+                          }
+                          className={`min-h-[38px] rounded-xl px-3 py-1.5 font-mono text-xs font-semibold transition-colors ${
+                            cardLimits.newCardsPerDay === val
+                              ? 'bg-sky-600 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:border-sky-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          {val}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={0}
+                        max={200}
+                        aria-label="Nouvelles cartes par jour"
+                        value={cardLimits.newCardsPerDay}
+                        onChange={(e) => {
+                          const n = Number.parseInt(e.target.value, 10);
+                          if (Number.isFinite(n)) {
+                            onUpdatePreferences({
+                              flashcardLimits: {
+                                newCardsPerDay: Math.max(0, Math.min(200, n)),
+                              },
+                            });
+                          }
+                        }}
+                        className="h-[38px] w-16 rounded-xl border border-slate-200 bg-white px-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                    <div className="flex items-center justify-between text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <span>Révisions max / jour</span>
+                      <span className="font-mono text-emerald-700 tabular-nums dark:text-emerald-400">
+                        {cardLimits.reviewsPerDay === 0
+                          ? 'Illimité'
+                          : `${cardLimits.reviewsPerDay} / j`}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      {[20, 50, 100, 200, 0].map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() =>
+                            onUpdatePreferences({
+                              flashcardLimits: {reviewsPerDay: val},
+                            })
+                          }
+                          className={`min-h-[38px] rounded-xl px-3 py-1.5 font-mono text-xs font-semibold transition-colors ${
+                            cardLimits.reviewsPerDay === val
+                              ? 'bg-emerald-600 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:border-emerald-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          {val === 0 ? '∞' : val}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000}
+                        aria-label="Révisions maximum par jour (0 pour illimité)"
+                        value={cardLimits.reviewsPerDay}
+                        onChange={(e) => {
+                          const n = Number.parseInt(e.target.value, 10);
+                          if (Number.isFinite(n)) {
+                            onUpdatePreferences({
+                              flashcardLimits: {
+                                reviewsPerDay: Math.max(0, Math.min(1000, n)),
+                              },
+                            });
+                          }
+                        }}
+                        className="h-[38px] w-16 rounded-xl border border-slate-200 bg-white px-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5 dark:border-slate-800">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Ordre d’affichage quotidien :
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        {
+                          id: 'reviews-first' as FlashcardStudyOrder,
+                          label: 'Révisions puis nouvelles',
+                        },
+                        {
+                          id: 'new-first' as FlashcardStudyOrder,
+                          label: 'Nouvelles puis révisions',
+                        },
+                      ]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdatePreferences({
+                            flashcardLimits: {studyOrder: opt.id},
+                          })
+                        }
+                        className={`min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          cardLimits.studyOrder === opt.id
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Daily Goal & Sound Effects */}
           <section className="grid grid-cols-1 gap-6 md:grid-cols-2">

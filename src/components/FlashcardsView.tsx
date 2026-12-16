@@ -8,8 +8,10 @@ import {
   Link2,
   Pencil,
   Play,
+  Plus,
   RotateCw,
   Shuffle,
+  SlidersHorizontal,
   Star,
   StickyNote,
   Turtle,
@@ -20,6 +22,9 @@ import {CustomSelect} from './CustomSelect';
 import {
   CharacterMastery,
   ExerciseType,
+  FlashcardDailyState,
+  FlashcardLimitsSettings,
+  FlashcardStudyOrder,
   ReadingDisplayMode,
   VocabList,
   VocabWord,
@@ -27,10 +32,13 @@ import {
 import {getProgressiveWordTerm} from '../utils/japaneseScript';
 import {playFeedbackSound, speakText} from '../utils/speech';
 import {
+  buildAnkiDailyQueue,
   FlashcardRating,
   getNextIntervalLabel,
-  isWordDue,
+  getTodayDeckUsage,
+  isNewWord,
   rateFlashcard,
+  sanitizeFlashcardLimits,
 } from '../utils/srs';
 import {
   JapaneseSentenceDisplay,
@@ -47,8 +55,21 @@ interface FlashcardsViewProps {
   progressiveKanji: boolean;
   studyHistory?: string[];
   lastStudyDate?: string | null;
+  flashcardLimits?: FlashcardLimitsSettings;
+  flashcardDailyState?: FlashcardDailyState;
   onSelectList: (listId: string) => void;
-  onRateCard: (listId: string, wordId: string, rating: FlashcardRating) => void;
+  onRateCard: (
+    listId: string,
+    wordId: string,
+    rating: FlashcardRating,
+    activeDeckId?: string,
+  ) => void;
+  onUpdateFlashcardLimits?: (patch: Partial<FlashcardLimitsSettings>) => void;
+  onAddDailyBonus?: (
+    deckId: string,
+    kind: 'new' | 'review',
+    amount: number,
+  ) => void;
   onToggleFavorite?: (listId: string, wordId: string) => void;
   onUpdateWordNote?: (listId: string, wordId: string, note: string) => void;
   onStartFlashcardDrill: (
@@ -59,8 +80,10 @@ interface FlashcardsViewProps {
 }
 
 type CardFilter = 'due' | 'new' | 'hard' | 'favorites' | 'mastered' | 'all';
-type SessionCap = 10 | 20 | 0; // 0 = all
 type CardDirection = 'jp-fr' | 'fr-jp' | 'audio' | 'random-written' | 'random';
+
+const NEW_LIMIT_PRESETS = [5, 10, 15, 20, 30];
+const REVIEW_LIMIT_PRESETS = [20, 50, 100, 200, 0]; // 0 = unlimited
 
 export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   allDecks,
@@ -71,15 +94,19 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   progressiveKanji,
   studyHistory = [],
   lastStudyDate = null,
+  flashcardLimits,
+  flashcardDailyState,
   onSelectList,
   onRateCard,
+  onUpdateFlashcardLimits,
+  onAddDailyBonus,
   onToggleFavorite,
   onUpdateWordNote,
   onStartFlashcardDrill,
   onOpenLists,
 }) => {
   const [filter, setFilter] = useState<CardFilter>('due');
-  const [sessionCap, setSessionCap] = useState<SessionCap>(0);
+  const [showAnkiOptions, setShowAnkiOptions] = useState(false);
   const [cardDirection, setCardDirection] = useState<CardDirection>('jp-fr');
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -91,18 +118,43 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   const [noteDraft, setNoteDraft] = useState<string>('');
   const [againQueueOrder, setAgainQueueOrder] = useState<Record<string, number>>({});
 
-  const baseFilteredDeck = useMemo(() => {
+  const limits = useMemo(
+    () => sanitizeFlashcardLimits(flashcardLimits),
+    [flashcardLimits],
+  );
+
+  const todayDateKey = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, [reviewedInSession, activeList?.id, flashcardDailyState?.date]);
+
+  const todayDeckUsage = useMemo(() => {
+    if (!activeList) {
+      return getTodayDeckUsage(undefined, '', todayDateKey);
+    }
+    return getTodayDeckUsage(flashcardDailyState, activeList.id, todayDateKey);
+  }, [flashcardDailyState, activeList, todayDateKey]);
+
+  const ankiQueue = useMemo(() => {
+    if (!activeList) {
+      return buildAnkiDailyQueue([], todayDeckUsage, limits, Date.now(), {});
+    }
+    return buildAnkiDailyQueue(
+      activeList.words,
+      todayDeckUsage,
+      limits,
+      Date.now(),
+      againQueueOrder,
+    );
+  }, [activeList, todayDeckUsage, limits, againQueueOrder]);
+
+  const deck = useMemo(() => {
     if (!activeList) return [];
-    const now = Date.now();
     if (filter === 'due') {
-      return activeList.words.filter(
-        (w) => isWordDue(w, now) || againQueueOrder[w.id] !== undefined,
-      );
+      return ankiQueue.queue;
     }
     if (filter === 'new') {
-      return activeList.words.filter(
-        (w) => w.repetitions === 0 && w.correctCount === 0 && w.wrongCount === 0,
-      );
+      return ankiQueue.newCards;
     }
     if (filter === 'hard') {
       return activeList.words.filter(
@@ -116,25 +168,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
       return activeList.words.filter((w) => w.mastery >= 75);
     }
     return activeList.words;
-  }, [activeList, filter, againQueueOrder]);
-
-  const deck = useMemo(() => {
-    const capped =
-      sessionCap > 0
-        ? baseFilteredDeck.slice(0, sessionCap)
-        : baseFilteredDeck;
-    if (filter !== 'due') {
-      return capped;
-    }
-    return [...capped].sort((a, b) => {
-      const aOrder = againQueueOrder[a.id];
-      const bOrder = againQueueOrder[b.id];
-      if (aOrder === undefined && bOrder === undefined) return 0;
-      if (aOrder === undefined) return -1;
-      if (bOrder === undefined) return 1;
-      return aOrder - bOrder;
-    });
-  }, [baseFilteredDeck, sessionCap, filter, againQueueOrder]);
+  }, [activeList, filter, ankiQueue]);
 
   const currentCard = deck[cardIndex] ?? deck[0] ?? null;
 
@@ -161,7 +195,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
     setShowContextHint(false);
     setSwipeDeltaX(0);
     setAgainQueueOrder({});
-  }, [filter, sessionCap, activeList?.id]);
+  }, [filter, activeList?.id]);
 
   const handleSpeak = useCallback(
     (rate = 0.95, customText?: string) => {
@@ -195,19 +229,18 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
         currentCard.sourceListId ?? activeList.id,
         currentCard.id,
         rating,
+        activeList.id,
       );
       setReviewedInSession((c) => c + 1);
       setFlipped(false);
       setShowContextHint(false);
 
-      if (filter === 'due') {
+      if (filter === 'due' || filter === 'new') {
         if (rating === 'again') {
           setAgainQueueOrder((prev) => ({
             ...prev,
             [currentCard.id]: Date.now(),
           }));
-          // Card moves to the back of the sorted due deck, so keeping index 0 shows the next card cleanly
-          setCardIndex((prev) => (prev < deck.length ? prev : 0));
         } else {
           setAgainQueueOrder((prev) => {
             if (prev[currentCard.id] === undefined) return prev;
@@ -215,10 +248,9 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
             delete copy[currentCard.id];
             return copy;
           });
-          // Card leaves the due deck; keep same index (clamped) so the next card is not skipped
-          const nextLen = Math.max(0, deck.length - 1);
-          setCardIndex((prev) => (prev < nextLen ? prev : 0));
         }
+        // In Anki progressive queue, graduated cards leave the front and "again" cards move to the back
+        setCardIndex(0);
         return;
       }
 
@@ -288,12 +320,10 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   }
 
   const langOption = getLanguageOption(activeList.targetLang);
-  const now = Date.now();
   const counts = {
-    due: activeList.words.filter((w) => isWordDue(w, now)).length,
-    newWords: activeList.words.filter(
-      (w) => w.repetitions === 0 && w.correctCount === 0 && w.wrongCount === 0,
-    ).length,
+    due: ankiQueue.queue.length,
+    newWords: ankiQueue.newCards.length,
+    totalNewAll: activeList.words.filter((w) => isNewWord(w)).length,
     hard: activeList.words.filter(
       (w) => w.mastery < 50 || w.wrongCount > 0,
     ).length,
@@ -304,9 +334,9 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
 
   const inProgressCount = Math.max(
     0,
-    counts.all - counts.newWords - counts.mastered,
+    counts.all - counts.totalNewAll - counts.mastered,
   );
-  const newPct = Math.round((counts.newWords / Math.max(1, counts.all)) * 100);
+  const newPct = Math.round((counts.totalNewAll / Math.max(1, counts.all)) * 100);
   const inProgPct = Math.round(
     (inProgressCount / Math.max(1, counts.all)) * 100,
   );
@@ -317,9 +347,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
     const historySet = new Set(studyHistory);
     if (lastStudyDate) historySet.add(lastStudyDate);
     if (reviewedInSession > 0) {
-      const d = new Date();
-      const todayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      historySet.add(todayKey);
+      historySet.add(todayDateKey);
     }
     const days: {dateKey: string; shortLabel: string; active: boolean}[] = [];
     for (let i = 13; i >= 0; i--) {
@@ -333,11 +361,11 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
       });
     }
     return days;
-  }, [studyHistory, lastStudyDate, reviewedInSession]);
+  }, [studyHistory, lastStudyDate, reviewedInSession, todayDateKey]);
 
   const tabs: {id: CardFilter; label: string; count: number}[] = [
-    {id: 'due', label: 'À réviser', count: counts.due},
-    {id: 'new', label: 'Nouveaux', count: counts.newWords},
+    {id: 'due', label: 'Aujourd’hui', count: counts.due},
+    {id: 'new', label: 'Nouvelles', count: counts.newWords},
     {id: 'hard', label: 'Difficiles', count: counts.hard},
     {id: 'favorites', label: 'Favoris ⭐', count: counts.favorites},
     {id: 'mastered', label: 'Maîtrisées', count: counts.mastered},
@@ -421,7 +449,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
               <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
                 <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
                   <span className="h-2 w-2 rounded-full bg-slate-300 dark:bg-slate-600" />
-                  Nouv. {counts.newWords}
+                  Nouv. {counts.totalNewAll}
                 </span>
                 <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
                   <span className="h-2 w-2 rounded-full bg-amber-400" />
@@ -446,7 +474,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                   style={{width: `${inProgPct}%`}}
                 />
               )}
-              {counts.newWords > 0 && (
+              {counts.totalNewAll > 0 && (
                 <div
                   className="h-full bg-slate-300 transition-all dark:bg-slate-600"
                   style={{width: `${newPct}%`}}
@@ -480,53 +508,230 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
           </div>
         </div>
 
-        {/* Filter tabs + Quick Session Cap (10 / 20 / Tout) */}
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-1 flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1.5 dark:bg-slate-800">
-            {tabs.map((t) => {
-              const active = filter === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setFilter(t.id)}
-                  className={`min-h-[38px] flex-1 basis-auto rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
-                >
-                  {t.label} ({t.count})
-                </button>
-              );
-            })}
+        {/* Anki / AnkiDroid Daily Quota Strip (Blue: New · Red: Learning · Green: Reviews) */}
+        <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-sky-500 shrink-0" />
+                <div className="text-xs">
+                  <span className="font-mono text-sm font-bold text-sky-700 tabular-nums dark:text-sky-400">
+                    {ankiQueue.newCards.length}
+                  </span>{' '}
+                  <span className="font-medium text-slate-600 dark:text-slate-300">
+                    nouvelles
+                  </span>
+                  <span className="ml-1 font-mono text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
+                    ({ankiQueue.newDoneToday}/{ankiQueue.effectiveNewLimit})
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-500 shrink-0" />
+                <div className="text-xs">
+                  <span className="font-mono text-sm font-bold text-rose-700 tabular-nums dark:text-rose-400">
+                    {ankiQueue.learningCards.length}
+                  </span>{' '}
+                  <span className="font-medium text-slate-600 dark:text-slate-300">
+                    à revoir
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 shrink-0" />
+                <div className="text-xs">
+                  <span className="font-mono text-sm font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                    {ankiQueue.dueReviewCards.length}
+                  </span>{' '}
+                  <span className="font-medium text-slate-600 dark:text-slate-300">
+                    à réviser
+                  </span>
+                  <span className="ml-1 font-mono text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
+                    (
+                    {Number.isFinite(ankiQueue.effectiveReviewLimit)
+                      ? `${ankiQueue.reviewDoneToday}/${ankiQueue.effectiveReviewLimit}`
+                      : `${ankiQueue.reviewDoneToday}/∞`}
+                    )
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {onUpdateFlashcardLimits && (
+              <button
+                type="button"
+                onClick={() => setShowAnkiOptions((v) => !v)}
+                aria-expanded={showAnkiOptions}
+                className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  showAnkiOptions
+                    ? 'border-emerald-500 bg-emerald-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:text-emerald-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Limites Anki ({limits.newCardsPerDay} nouv. ·{' '}
+                  {limits.reviewsPerDay === 0 ? '∞' : limits.reviewsPerDay} rév.)
+                </span>
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-1 self-end rounded-xl bg-slate-100 p-1.5 sm:self-auto dark:bg-slate-800">
-            <span className="px-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Session :
-            </span>
-            {(
-              [
-                {cap: 10 as SessionCap, label: '10'},
-                {cap: 20 as SessionCap, label: '20'},
-                {cap: 0 as SessionCap, label: 'Tout'},
-              ]
-            ).map((opt) => (
+          {/* Collapsible AnkiDroid-style Deck Limits Panel */}
+          {showAnkiOptions && onUpdateFlashcardLimits && (
+            <div className="mt-3.5 space-y-3.5 border-t border-slate-200/80 pt-3.5 dark:border-slate-700">
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                <div>
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <span>Nouvelles cartes / jour</span>
+                    <span className="font-mono text-sky-700 tabular-nums dark:text-sky-400">
+                      {limits.newCardsPerDay} / jour
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {NEW_LIMIT_PRESETS.map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() =>
+                          onUpdateFlashcardLimits({newCardsPerDay: val})
+                        }
+                        className={`min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
+                          limits.newCardsPerDay === val
+                            ? 'bg-sky-600 text-white shadow-2xs'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:border-sky-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                        }`}
+                      >
+                        {val}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={0}
+                      max={200}
+                      aria-label="Nombre personnalisé de nouvelles cartes par jour"
+                      value={limits.newCardsPerDay}
+                      onChange={(e) => {
+                        const n = Number.parseInt(e.target.value, 10);
+                        if (Number.isFinite(n)) {
+                          onUpdateFlashcardLimits({
+                            newCardsPerDay: Math.max(0, Math.min(200, n)),
+                          });
+                        }
+                      }}
+                      className="h-[34px] w-16 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs font-semibold text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <span>Révisions max / jour</span>
+                    <span className="font-mono text-emerald-700 tabular-nums dark:text-emerald-400">
+                      {limits.reviewsPerDay === 0
+                        ? 'Illimité'
+                        : `${limits.reviewsPerDay} / jour`}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {REVIEW_LIMIT_PRESETS.map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() =>
+                          onUpdateFlashcardLimits({reviewsPerDay: val})
+                        }
+                        className={`min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
+                          limits.reviewsPerDay === val
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:border-emerald-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                        }`}
+                      >
+                        {val === 0 ? '∞' : val}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      aria-label="Nombre personnalisé de révisions maximum par jour (0 pour illimité)"
+                      value={limits.reviewsPerDay}
+                      onChange={(e) => {
+                        const n = Number.parseInt(e.target.value, 10);
+                        if (Number.isFinite(n)) {
+                          onUpdateFlashcardLimits({
+                            reviewsPerDay: Math.max(0, Math.min(1000, n)),
+                          });
+                        }
+                      }}
+                      className="h-[34px] w-16 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">
+                    Ordre d’étude :
+                  </span>
+                  {(
+                    [
+                      {
+                        id: 'reviews-first' as FlashcardStudyOrder,
+                        label: 'Révisions puis nouvelles',
+                      },
+                      {
+                        id: 'new-first' as FlashcardStudyOrder,
+                        label: 'Nouvelles puis révisions',
+                      },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateFlashcardLimits({studyOrder: opt.id})
+                      }
+                      className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        limits.studyOrder === opt.id
+                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Les cartes notées « À revoir » restent toujours dans la session jusqu’à validation.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Filter tabs */}
+        <div className="mt-4 flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1.5 dark:bg-slate-800">
+          {tabs.map((t) => {
+            const active = filter === t.id;
+            return (
               <button
-                key={opt.cap}
+                key={t.id}
                 type="button"
-                onClick={() => setSessionCap(opt.cap)}
-                className={`min-h-[34px] rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-colors whitespace-nowrap ${
-                  sessionCap === opt.cap
-                    ? 'bg-emerald-600 text-white shadow-2xs'
+                onClick={() => setFilter(t.id)}
+                className={`min-h-[38px] flex-1 basis-auto rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-slate-100'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
-                {opt.label}
+                {t.label} ({t.count})
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
 
         {/* 4A. Card Direction Selector (Japonais -> Français, Français -> Japonais, Audio -> Sens, Aléatoire) */}
@@ -612,38 +817,126 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
           <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600 dark:text-emerald-400" />
           <h2 className="mt-4 font-display text-xl font-bold text-slate-900 dark:text-slate-100">
             {filter === 'due'
-              ? 'Toutes les cartes dues sont révisées !'
-              : filter === 'favorites'
-                ? 'Aucun mot marqué en favori ⭐'
-                : 'Aucune carte dans ce filtre'}
+              ? ankiQueue.hiddenNewByLimit > 0 || ankiQueue.hiddenReviewsByLimit > 0
+                ? 'Objectif du jour atteint pour ce paquet !'
+                : 'Toutes les cartes du paquet sont à jour !'
+              : filter === 'new'
+                ? ankiQueue.hiddenNewByLimit > 0
+                  ? 'Limite quotidienne de nouvelles cartes atteinte !'
+                  : 'Aucune nouvelle carte restante'
+                : filter === 'favorites'
+                  ? 'Aucun mot marqué en favori ⭐'
+                  : 'Aucune carte dans ce filtre'}
           </h2>
-          <p className="mx-auto mt-2 max-w-md text-sm text-slate-600 dark:text-slate-400">
-            {filter === 'due'
-              ? 'Vos intervalles de révision espacée sont à jour. Vous pouvez consulter toutes les cartes ou lancer un exercice interactif ci-dessus.'
-              : filter === 'favorites'
-                ? 'Cliquez sur l’étoile ⭐ sur n’importe quelle carte mémo, dans un exercice ou dans vos listes pour l’ajouter à vos favoris.'
-                : 'Essayez un autre filtre ou une autre liste pour continuer votre entraînement.'}
+          <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-400">
+            {filter === 'due' ? (
+              ankiQueue.hiddenNewByLimit > 0 || ankiQueue.hiddenReviewsByLimit > 0 ? (
+                <>
+                  Vous avez étudié{' '}
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {ankiQueue.newDoneToday} nouvelle{ankiQueue.newDoneToday > 1 ? 's' : ''}
+                  </span>{' '}
+                  et{' '}
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {ankiQueue.reviewDoneToday} révision{ankiQueue.reviewDoneToday > 1 ? 's' : ''}
+                  </span>{' '}
+                  aujourd’hui. Pour un apprentissage progressif type Anki,{' '}
+                  {ankiQueue.hiddenNewByLimit > 0
+                    ? `${ankiQueue.hiddenNewByLimit} nouvelle${ankiQueue.hiddenNewByLimit > 1 ? 's' : ''} carte${ankiQueue.hiddenNewByLimit > 1 ? 's' : ''}`
+                    : ''}
+                  {ankiQueue.hiddenNewByLimit > 0 && ankiQueue.hiddenReviewsByLimit > 0
+                    ? ' et '
+                    : ''}
+                  {ankiQueue.hiddenReviewsByLimit > 0
+                    ? `${ankiQueue.hiddenReviewsByLimit} révision${ankiQueue.hiddenReviewsByLimit > 1 ? 's' : ''}`
+                    : ''}{' '}
+                  attendent demain.
+                </>
+              ) : (
+                'Vos intervalles de révision espacée sont à jour. Vous pouvez consulter toutes les cartes ou lancer un exercice interactif ci-dessus.'
+              )
+            ) : filter === 'new' ? (
+              ankiQueue.hiddenNewByLimit > 0 ? (
+                <>
+                  Vous avez déjà découvert {ankiQueue.newDoneToday} nouvelles cartes aujourd’hui sur ce paquet.{' '}
+                  {ankiQueue.hiddenNewByLimit} autres attendent les prochains jours pour éviter la surcharge.
+                </>
+              ) : (
+                'Tous les mots de ce paquet ont déjà été découverts au moins une fois.'
+              )
+            ) : filter === 'favorites' ? (
+              'Cliquez sur l’étoile ⭐ sur n’importe quelle carte mémo, dans un exercice ou dans vos listes pour l’ajouter à vos favoris.'
+            ) : (
+              'Essayez un autre filtre ou une autre liste pour continuer votre entraînement.'
+            )}
           </p>
-          <div className="mt-6 flex justify-center">
+          <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+            {(filter === 'due' || filter === 'new') &&
+              ankiQueue.hiddenNewByLimit > 0 &&
+              onAddDailyBonus && (
+                <button
+                  type="button"
+                  onClick={() => onAddDailyBonus(activeList.id, 'new', 5)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-4 w-4 shrink-0" />
+                  <span>+5 nouvelles cartes aujourd’hui</span>
+                </button>
+              )}
+            {filter === 'due' &&
+              ankiQueue.hiddenReviewsByLimit > 0 &&
+              onAddDailyBonus && (
+                <button
+                  type="button"
+                  onClick={() => onAddDailyBonus(activeList.id, 'review', 20)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-4 w-4 shrink-0" />
+                  <span>+20 révisions aujourd’hui</span>
+                </button>
+              )}
             <button
               type="button"
               onClick={() => setFilter('all')}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
             >
               <Layers className="h-4 w-4 shrink-0" />
-              <span>Réviser toutes les cartes</span>
+              <span>Parcourir toutes les cartes</span>
             </button>
           </div>
         </section>
       ) : (
         <section className="space-y-5">
-          {/* Card Progress Bar & Counter */}
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span className="font-mono tabular-nums">
-              Carte {Math.min(cardIndex + 1, deck.length)} sur {deck.length}
+          {/* Card Progress Bar & Anki Counter */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono tabular-nums">
+                Carte {Math.min(cardIndex + 1, deck.length)} sur {deck.length}
+              </span>
+              {(filter === 'due' || filter === 'new') && (() => {
+                const role = ankiQueue.cardRoleById[currentCard.id];
+                if (!role) return null;
+                return (
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                      role === 'new'
+                        ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300'
+                        : role === 'learning'
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300'
+                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                    }`}
+                  >
+                    {role === 'new'
+                      ? 'Nouvelle'
+                      : role === 'learning'
+                        ? 'À revoir'
+                        : 'Révision'}
+                  </span>
+                );
+              })()}
               {(cardDirection === 'random' ||
                 cardDirection === 'random-written') && (
-                <span className="ml-2 rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                   Mode :{' '}
                   {effectiveDirection === 'jp-fr'
                     ? 'JP → FR'
@@ -652,10 +945,46 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                       : 'Audio → Sens'}
                 </span>
               )}
-            </span>
-            <span className="font-mono tabular-nums">
-              Maîtrise du mot : {currentCard.mastery}%
-            </span>
+            </div>
+            <div className="flex items-center gap-3 font-mono tabular-nums">
+              {filter === 'due' && (
+                <span
+                  title="Restantes aujourd'hui : Nouvelles / À revoir / À réviser"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold"
+                >
+                  <span
+                    className={`text-sky-600 dark:text-sky-400 ${
+                      ankiQueue.cardRoleById[currentCard.id] === 'new'
+                        ? 'underline decoration-2 underline-offset-4'
+                        : ''
+                    }`}
+                  >
+                    {ankiQueue.newCards.length}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span
+                    className={`text-rose-600 dark:text-rose-400 ${
+                      ankiQueue.cardRoleById[currentCard.id] === 'learning'
+                        ? 'underline decoration-2 underline-offset-4'
+                        : ''
+                    }`}
+                  >
+                    {ankiQueue.learningCards.length}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span
+                    className={`text-emerald-600 dark:text-emerald-400 ${
+                      ankiQueue.cardRoleById[currentCard.id] === 'review'
+                        ? 'underline decoration-2 underline-offset-4'
+                        : ''
+                    }`}
+                  >
+                    {ankiQueue.dueReviewCards.length}
+                  </span>
+                </span>
+              )}
+              <span>Maîtrise : {currentCard.mastery}%</span>
+            </div>
           </div>
 
           {/* Solid, Auto-Height Active Card Face (Front OR Back — never mirrored or overlapping) with mobile touch swipe support */}
