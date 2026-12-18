@@ -818,6 +818,23 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
     ((current.type === 'speaking' || current.type === 'visual-speaking') &&
       spokenTranscript.trim().length > 0);
 
+  const isOralExercise =
+    current.type === 'listening' ||
+    current.type === 'speaking' ||
+    current.type === 'visual-speaking';
+  const cleanedPromptSubtext = current.promptSubtext
+    ? current.promptSubtext.replace(/^Sens\s*:\s*/i, '').trim()
+    : '';
+  const oralTranslation = isOralExercise
+    ? cleanedPromptSubtext || current.word.translation
+    : null;
+  const oralWordTranslationExtra =
+    isOralExercise &&
+    oralTranslation &&
+    normalizeText(oralTranslation) !== normalizeText(current.word.translation)
+      ? `${current.word.term} : ${current.word.translation}`
+      : null;
+
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-28px)] max-w-3xl flex-col justify-between pb-2 sm:min-h-[calc(100vh-120px)] sm:pb-6">
       {/* Top exercise progress bar */}
@@ -1612,6 +1629,30 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                   })}
                 </div>
               )}
+
+              {feedback && oralTranslation && (
+                <div
+                  className={`rounded-xl border px-4 py-3 text-sm ${
+                    feedback.status === 'correct'
+                      ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950 dark:border-emerald-800/80 dark:bg-emerald-950/40 dark:text-emerald-100'
+                      : feedback.status === 'skipped'
+                        ? 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100'
+                        : 'border-rose-200 bg-rose-50/70 text-rose-950 dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-100'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="text-xs font-semibold uppercase tracking-wide opacity-75">
+                      Traduction :
+                    </span>
+                    <span className="font-semibold">{oralTranslation}</span>
+                  </div>
+                  {oralWordTranslationExtra && (
+                    <div className="mt-1 font-jp text-xs opacity-85">
+                      Mot clé · {oralWordTranslationExtra}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1744,6 +1785,30 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                         }`}
                       >
                         Correspondance : {spokenSimilarity}%
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {feedback && oralTranslation && (
+                  <div
+                    className={`w-full rounded-xl border px-4 py-3 text-center text-sm ${
+                      feedback.status === 'correct'
+                        ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950 dark:border-emerald-800/80 dark:bg-emerald-950/40 dark:text-emerald-100'
+                        : feedback.status === 'skipped'
+                          ? 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100'
+                          : 'border-rose-200 bg-rose-50/70 text-rose-950 dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-100'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5">
+                      <span className="text-xs font-semibold uppercase tracking-wide opacity-75">
+                        Traduction :
+                      </span>
+                      <span className="font-semibold">{oralTranslation}</span>
+                    </div>
+                    {oralWordTranslationExtra && (
+                      <div className="mt-1 font-jp text-xs opacity-85">
+                        Mot clé · {oralWordTranslationExtra}
                       </div>
                     )}
                   </div>
@@ -1906,7 +1971,7 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
             </>
           ) : (
             <>
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 {feedback.status === 'correct' ? (
                   <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 ) : (
@@ -1918,21 +1983,37 @@ export const ExerciseSession: React.FC<ExerciseSessionProps> = ({
                     }`}
                   />
                 )}
-                <span
-                  className={`font-display text-sm font-bold sm:text-base whitespace-nowrap ${
-                    feedback.status === 'correct'
-                      ? 'text-emerald-900 dark:text-emerald-200'
+                <div className="min-w-0">
+                  <div
+                    className={`font-display text-sm font-bold leading-tight sm:text-base ${
+                      feedback.status === 'correct'
+                        ? 'text-emerald-900 dark:text-emerald-200'
+                        : feedback.status === 'skipped'
+                          ? 'text-slate-900 dark:text-slate-100'
+                          : 'text-rose-900 dark:text-rose-200'
+                    }`}
+                  >
+                    {feedback.status === 'correct'
+                      ? 'Bonne réponse'
                       : feedback.status === 'skipped'
-                        ? 'text-slate-900 dark:text-slate-100'
-                        : 'text-rose-900 dark:text-rose-200'
-                  }`}
-                >
-                  {feedback.status === 'correct'
-                    ? 'Bonne réponse'
-                    : feedback.status === 'skipped'
-                      ? 'Question passée'
-                      : 'Mauvaise réponse'}
-                </span>
+                        ? 'Question passée'
+                        : 'Mauvaise réponse'}
+                  </div>
+                  {oralTranslation && (
+                    <div
+                      className={`mt-0.5 text-xs leading-snug ${
+                        feedback.status === 'correct'
+                          ? 'text-emerald-800 dark:text-emerald-300'
+                          : feedback.status === 'skipped'
+                            ? 'text-slate-600 dark:text-slate-300'
+                            : 'text-rose-800 dark:text-rose-300'
+                      }`}
+                    >
+                      Traduction :{' '}
+                      <span className="font-semibold">{oralTranslation}</span>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <button
