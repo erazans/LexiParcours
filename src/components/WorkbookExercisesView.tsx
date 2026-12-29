@@ -34,16 +34,40 @@ import {
 import {WORKBOOK_LESSONS_2_TO_5} from '../data/workbookLessons2to5';
 import {WORKBOOK_LESSONS_6_TO_8} from '../data/workbookLessons6to8';
 import {WORKBOOK_LESSONS_9_TO_11} from '../data/workbookLessons9to11';
-import {WorkbookLesson} from '../data/workbookTypes';
+import {INVENTED_SHEETS_1_TO_5} from '../data/workbookInvented1to5';
+import {INVENTED_SHEETS_6_TO_11} from '../data/workbookInvented6to11';
+import {INVENTED_V2_SHEETS_1_TO_5} from '../data/workbookInventedV2_1to5';
+import {INVENTED_V2_SHEETS_6_TO_11} from '../data/workbookInventedV2_6to11';
+import {WorkbookLesson, WorkbookSheet} from '../data/workbookTypes';
 import {
   convertRomajiInputToHiragana,
   finalizeHiraganaInput,
 } from '../utils/romajiToHiragana';
 import {playFeedbackSound, speakText} from '../utils/speech';
 
-type SheetId = '1-1' | '1-2' | '1-3';
+type SheetId = string;
 
 const ALL_SHEETS_STORAGE_KEY = 'lexiparcours_workbook_all_v1';
+
+const INVENTED_SHEETS_BY_LESSON: Record<number, WorkbookSheet[]> = (() => {
+  const merged: Record<number, WorkbookSheet[]> = {};
+  const sources = [
+    INVENTED_SHEETS_1_TO_5,
+    INVENTED_SHEETS_6_TO_11,
+    INVENTED_V2_SHEETS_1_TO_5,
+    INVENTED_V2_SHEETS_6_TO_11,
+  ];
+  for (const src of sources) {
+    for (const [k, list] of Object.entries(src)) {
+      const lessonNum = Number(k);
+      merged[lessonNum] = [...(merged[lessonNum] ?? []), ...list];
+    }
+  }
+  return merged;
+})();
+
+const LESSON_1_EXTRA_SHEETS: WorkbookSheet[] =
+  INVENTED_SHEETS_BY_LESSON[1] ?? [];
 
 interface Lesson1Meta {
   lessonNumber: 1;
@@ -63,7 +87,7 @@ interface Lesson1Meta {
 const LESSON_1_META: Lesson1Meta = {
   lessonNumber: 1,
   title: 'Leçon 1 — Présentations, professions et nationalités',
-  subtitle: '職業名 · 自己紹介・友達紹介 · 文法チェックシート · 3 fiches',
+  subtitle: `職業名 · 自己紹介・友達紹介 · 文法チェックシート · ${3 + LESSON_1_EXTRA_SHEETS.length} fiches`,
   vocabListId: 'jp-lecon-1',
   grammarLessonId: 'grammar-l1',
   sheets: [
@@ -88,6 +112,13 @@ const LESSON_1_META: Lesson1Meta = {
       titleJp: '文法チェックシート',
       titleFr: 'Fiche de vérification grammaticale (/10)',
     },
+    ...LESSON_1_EXTRA_SHEETS.map((s) => ({
+      id: s.id,
+      number: s.number,
+      shortTab: s.shortTab,
+      titleJp: s.titleJp,
+      titleFr: s.titleFr,
+    })),
   ],
 };
 
@@ -95,7 +126,14 @@ const ALL_DYNAMIC_LESSONS: WorkbookLesson[] = [
   ...WORKBOOK_LESSONS_2_TO_5,
   ...WORKBOOK_LESSONS_6_TO_8,
   ...WORKBOOK_LESSONS_9_TO_11,
-];
+].map((lesson) => {
+  const extra = INVENTED_SHEETS_BY_LESSON[lesson.lessonNumber] ?? [];
+  if (extra.length === 0) return lesson;
+  return {
+    ...lesson,
+    sheets: [...lesson.sheets, ...extra],
+  };
+});
 
 function loadAllSheetsState(): Record<string, SheetAnswersState> {
   try {
@@ -446,23 +484,25 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
         ? {checked: true, correct: synced13.correct, total: synced13.total}
         : {checked: false, correct: s3C, total: 10};
 
-    // Dynamic lessons 2-11
-    for (const lesson of ALL_DYNAMIC_LESSONS) {
-      for (const sh of lesson.sheets) {
-        const st = dynamicSheetsState[sh.id];
-        if (st && st.checked) {
-          const sc = computeSheetScore(sh, st);
-          map[sh.id] = {checked: true, correct: sc.correct, total: sc.total};
-        } else if (workbookScores[sh.id]) {
-          map[sh.id] = {
-            checked: true,
-            correct: workbookScores[sh.id].correct,
-            total: workbookScores[sh.id].total,
-          };
-        } else {
-          const sc = computeSheetScore(sh, st ?? EMPTY_SHEET_STATE);
-          map[sh.id] = {checked: false, correct: sc.correct, total: sc.total};
-        }
+    // Dynamic sheets (Lesson 1 extra sheets + Lessons 2-11)
+    const allDynamicSheets: WorkbookSheet[] = [
+      ...LESSON_1_EXTRA_SHEETS,
+      ...ALL_DYNAMIC_LESSONS.flatMap((l) => l.sheets),
+    ];
+    for (const sh of allDynamicSheets) {
+      const st = dynamicSheetsState[sh.id];
+      if (st && st.checked) {
+        const sc = computeSheetScore(sh, st);
+        map[sh.id] = {checked: true, correct: sc.correct, total: sc.total};
+      } else if (workbookScores[sh.id]) {
+        map[sh.id] = {
+          checked: true,
+          correct: workbookScores[sh.id].correct,
+          total: workbookScores[sh.id].total,
+        };
+      } else {
+        const sc = computeSheetScore(sh, st ?? EMPTY_SHEET_STATE);
+        map[sh.id] = {checked: false, correct: sc.correct, total: sc.total};
       }
     }
 
@@ -526,13 +566,16 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
   }, [currentLessonSheets, activeSheet]);
 
   const currentDynamicSheet = useMemo(() => {
+    if (selectedLessonNumber === 1) {
+      return LESSON_1_EXTRA_SHEETS.find((s) => s.id === activeSheet) ?? null;
+    }
     if (!currentDynamicLesson) return null;
     return (
       currentDynamicLesson.sheets.find((s) => s.id === activeSheet) ??
       currentDynamicLesson.sheets[0] ??
       null
     );
-  }, [currentDynamicLesson, activeSheet]);
+  }, [selectedLessonNumber, currentDynamicLesson, activeSheet]);
 
   const currentVocabListId =
     selectedLessonNumber === 1
@@ -1156,9 +1199,9 @@ export const WorkbookExercisesView: React.FC<WorkbookExercisesViewProps> = ({
       </section>
 
       {/* =====================================================================
-          LESSONS 2–11 : DYNAMIC WORKBOOK RENDERER
+          DYNAMIC WORKBOOK RENDERER (Lesson 1 extra sheets & Lessons 2–11)
       ====================================================================== */}
-      {selectedLessonNumber > 1 && currentDynamicSheet && (
+      {currentDynamicSheet && (
         <WorkbookSheetRenderer
           key={currentDynamicSheet.id}
           sheet={currentDynamicSheet}
